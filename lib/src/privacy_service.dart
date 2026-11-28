@@ -109,6 +109,16 @@ class PrivacyService {
           await d.reference.delete();
         }
       }
+      // 1b. Remove the driver login links this owner created.
+      try {
+        final links = await db
+            .collection('publicDrivers')
+            .where('fleetOwnerUid', isEqualTo: uid)
+            .get();
+        for (final d in links.docs) {
+          await d.reference.delete();
+        }
+      } catch (_) {}
       // 2. Delete the profile document.
       await db.collection('users').doc(uid).delete();
       // 3. Delete this user's Storage folder (KYC docs etc.).

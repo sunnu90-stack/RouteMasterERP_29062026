@@ -1,6 +1,6 @@
 @echo off
 setlocal
-echo Starting NavGati ERP with configured keys...
+echo Starting RouteMaster ERP with configured keys...
 if exist "%~dp0keys.json" (
   flutter run --dart-define-from-file="%~dp0keys.json"
 ) else (

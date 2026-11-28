@@ -2482,13 +2482,12 @@ class _DriverQuickLoginScreenState extends State<DriverQuickLoginScreen> {
         final lastTen =
             phone.length >= 10 ? phone.substring(phone.length - 10) : phone;
         // Look up in publicDrivers collection (fleet owners write drivers here)
-        final snap = await FirebaseFirestore.instance
+        final linkDoc = await FirebaseFirestore.instance
             .collection('publicDrivers')
-            .where('phone', isEqualTo: lastTen)
-            .limit(1)
+            .doc(lastTen)
             .get();
-        if (snap.docs.isNotEmpty) {
-          final driverData = snap.docs.first.data();
+        if (linkDoc.exists) {
+          final driverData = linkDoc.data() ?? <String, dynamic>{};
           await prefs.setString('rm_driver_name', driverData['name'] ?? '');
           await prefs.setString(
               'rm_fleet_owner_uid', driverData['fleetOwnerUid'] ?? '');

@@ -1,4 +1,4 @@
-# NavGati ERP OTP & AI Setup
+# RouteMaster ERP OTP & AI Setup
 
 ## A. SMS OTP Auto-Read Setup
 

@@ -494,7 +494,7 @@ class _MainShellState extends ConsumerState<MainShell>
                   subscription.tier != SubscriptionTier.free)) {
             continue;
           }
-          final title = d['title'] as String? ?? 'NavGati ERP';
+          final title = d['title'] as String? ?? 'NavGati';
           final body = d['body'] as String? ?? '';
           if (body.isEmpty) continue;
           // Show as a SnackBar notification in the app
@@ -1581,12 +1581,10 @@ class _MainShellState extends ConsumerState<MainShell>
                   .collection('publicDrivers')
                   .doc(lastTen)
                   .set({
-                'phone': lastTen,
                 'name': d.name,
                 'fleetOwnerUid': uid,
-                'license': d.dlNum,
                 'updatedAt': FieldValue.serverTimestamp(),
-              }, SetOptions(merge: true)).ignore();
+              }).ignore();
             }
           }
         }
@@ -4300,7 +4298,7 @@ class _MainShellState extends ConsumerState<MainShell>
                                                   SharePlus.instance
                                                       .share(ShareParams(
                                                     text:
-                                                        '🚛 NavGati ERP — Trip Route\n$origin → $dest\n$mapsUrl',
+                                                        '🚛 NavGati Transport Operating System — Trip Route\n$origin → $dest\n$mapsUrl',
                                                     subject:
                                                         'Trip Route: ${load.originCity} → ${load.destCity}',
                                                   ));
@@ -6738,13 +6736,14 @@ class _MainShellState extends ConsumerState<MainShell>
     try {
       final dir = await getTemporaryDirectory();
       final fname =
-          'RoutemasterExport_${DateTime.now().day}${DateTime.now().month}${DateTime.now().year}.csv';
+          'NavGati_Khata_${DateTime.now().day}${DateTime.now().month}${DateTime.now().year}.csv';
       final file = File('${dir.path}/$fname');
       await file.writeAsString(csvText);
       await SharePlus.instance.share(ShareParams(
         files: [XFile(file.path, mimeType: 'text/csv')],
-        subject: 'NavGati ERP — Khata Export',
-        text: 'Khata export from NavGati ERP. Open in Excel or Google Sheets.',
+        subject: 'NavGati Transport Operating System — Khata Export',
+        text:
+            'Khata export from NavGati Transport Operating System. Open in Excel or Google Sheets.',
       ));
     } catch (_) {
       // Fallback: clipboard only
@@ -13897,8 +13896,9 @@ class _MainShellState extends ConsumerState<MainShell>
                                                     style: TextStyle(
                                                         fontWeight:
                                                             FontWeight.w900)),
+                                                // TODO(launch): Replace sunnu90@gmail.com with the official NavGati support email once company mail is live.
                                                 content: const Text(
-                                                    'Multi-language support is on the roadmap.\nEmail support@routemaster.app to request your language.'),
+                                                    'Multi-language support is on the roadmap.\nEmail sunnu90@gmail.com to request your language.'),
                                                 actions: [
                                                   TextButton(
                                                       onPressed: () =>
@@ -14157,8 +14157,7 @@ class _MainShellState extends ConsumerState<MainShell>
                             const ThemePicker(),
                             const SizedBox(height: 12),
                             Center(
-                                child: Text(
-                                    "NavGati ERP v${AppConfig.appVersion}",
+                                child: Text("NavGati v${AppConfig.appVersion}",
                                     style: const TextStyle(
                                         color: Color(0xFFE2E8F0),
                                         fontSize: 10))),
@@ -14202,7 +14201,7 @@ class _MainShellState extends ConsumerState<MainShell>
                                 letterSpacing: 0.5,
                                 fontSize: 14,
                                 height: 1.1)),
-                        Text("ERP  v${AppConfig.appVersion}",
+                        Text("v${AppConfig.appVersion}",
                             style: TextStyle(
                                 color: themeConfig.highlightColor,
                                 fontWeight: FontWeight.w600,
@@ -14896,12 +14895,10 @@ class _MainShellState extends ConsumerState<MainShell>
           .collection('publicDrivers')
           .doc(l10)
           .set({
-        'phone': l10,
         'name': d.name,
         'fleetOwnerUid': uid,
-        'license': d.dlNum,
         'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      });
       FirebaseFirestore.instance
           .collection('users')
           .doc(uid)

@@ -1266,6 +1266,12 @@ class DriverTx {
 }
 
 class Driver {
+  // DPDP / Aadhaar rules: never store the full Aadhaar number — last 4 only.
+  static String aadhaarLast4(String raw) {
+    final d = raw.replaceAll(RegExp(r'\D'), '');
+    return d.length <= 4 ? d : d.substring(d.length - 4);
+  }
+
   String id, name, phone, aadharNum, dlNum;
   String selfieDocPath, aadhaarDocPath, dlDocPath;
   String? fleetOwnerUid;
@@ -1324,7 +1330,7 @@ class Driver {
         'name': name,
         'phone': phone,
         'balance': balance,
-        'aadharNum': aadharNum,
+        'aadharNum': Driver.aadhaarLast4(aadharNum),
         'dlNum': dlNum,
         'selfieDocPath': selfieDocPath,
         'aadhaarDocPath': aadhaarDocPath,
@@ -1347,7 +1353,7 @@ class Driver {
       monthlySalary: (j['monthlySalary'] as num? ?? 0).toDouble(),
       transactions:
           (j['transactions'] as List).map((t) => DriverTx.fromJson(t)).toList(),
-      aadharNum: j['aadharNum'] ?? "",
+      aadharNum: Driver.aadhaarLast4(j['aadharNum'] ?? ""),
       dlNum: j['dlNum'] ?? "",
       selfieDocPath: j['selfieDocPath'] ?? "",
       aadhaarDocPath: j['aadhaarDocPath'] ?? "",

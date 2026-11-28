@@ -54,7 +54,7 @@ class AppConfig {
   // Set true once MSG91 is configured — makes WhatsApp the default OTP method
   static const bool whatsAppOtpEnabled =
       false; // flip to true after MSG91 setup
-  static const String appVersion = "5.0.0";
+  static const String appVersion = "5.0.1";
   // ── OWNER PHONES — demo data shows for these numbers, others start clean ──
   static const List<String> ownerPhones = ['9723627621', '7490027621'];
   static bool get isOwnerDevice {

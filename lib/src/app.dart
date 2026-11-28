@@ -82,7 +82,7 @@ class RouteMasterApp extends ConsumerWidget {
           Locale('kn'),
           Locale('bn'),
         ],
-        title: 'NavGati ERP',
+        title: 'NavGati',
         theme: ThemeHelper.materialTheme(AppThemeType.light),
         darkTheme: ThemeHelper.materialTheme(AppThemeType.dark),
         themeMode: ThemeHelper.themeMode(activeTheme),

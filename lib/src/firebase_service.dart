@@ -171,18 +171,24 @@ class FirebaseService {
           .collection('users/$dataOwnerUid/drivers')
           .doc(driver.id)
           .delete();
-      // 2. Public phone-keyed lookup entry.
+      // 2. Driver login link (stored under the last 10 digits).
       if (driver.phone.isNotEmpty) {
-        final phoneKey = driver.phone.replaceAll(RegExp(r'[^0-9]'), '');
-        if (phoneKey.isNotEmpty) {
-          await _db.collection('publicDrivers').doc(phoneKey).delete();
+        final digits = driver.phone.replaceAll(RegExp(r'[^0-9]'), '');
+        final lastTen =
+            digits.length >= 10 ? digits.substring(digits.length - 10) : digits;
+        if (lastTen.isNotEmpty) {
+          try {
+            await _db.collection('publicDrivers').doc(lastTen).delete();
+          } catch (_) {}
         }
       }
-      // 3. Public DL-keyed lookup entry.
+      // 3. Old-style licence-keyed entry (from earlier versions), if any.
       if (driver.dlNum.isNotEmpty) {
         final dlKey =
             driver.dlNum.replaceAll(RegExp(r'[\s-]'), '').toUpperCase();
-        await _db.collection('publicDrivers').doc('DL_$dlKey').delete();
+        try {
+          await _db.collection('publicDrivers').doc('DL_$dlKey').delete();
+        } catch (_) {}
       }
       // 4. Any uploaded KYC files for this driver (if cloud upload is enabled).
       try {
@@ -581,79 +587,60 @@ class FirebaseService {
       'violations': driver.violations,
       'updatedAt': FieldValue.serverTimestamp(),
     });
-    // PUBLIC: write to shared collection so any fleet owner can look up this driver
-    // Keyed by phone number (primary) and DL number (secondary) for searchability
+    // SHARED reputation (DPDP-safe): status + trust score only — no name,
+    // phone, licence number or reason. Stored under a one-way scrambled key
+    // so the collection can't be browsed to harvest numbers.
+    final Map<String, dynamic> rep = {
+      'isBlacklisted': driver.isBlacklisted,
+      'trustPoints': driver.trustPoints,
+      'violationsCount': driver.violations.length,
+      'isVerifiedBadge': driver.isVerifiedBadge,
+      'updatedAt': FieldValue.serverTimestamp(),
+    };
     if (driver.phone.isNotEmpty) {
-      final publicKey = driver.phone.replaceAll(RegExp(r'[^0-9]'), '');
-      await _db.collection('publicDrivers').doc(publicKey).set({
-        'name': driver.name,
-        'phone': driver.phone,
-        'dlNum': driver.dlNum,
-        'isBlacklisted': driver.isBlacklisted,
-        'blacklistReason': driver.blacklistReason,
-        'trustPoints': driver.trustPoints,
-        'isVerifiedBadge': driver.isVerifiedBadge,
-        'violations': driver.violations,
-        'reportedByUid': uid,
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      await _db
+          .collection('driverReputation')
+          .doc(_reputationKey(driver.phone))
+          .set(rep);
     }
     if (driver.dlNum.isNotEmpty) {
-      final dlKey = driver.dlNum.replaceAll(RegExp(r'[\s-]'), '').toUpperCase();
-      await _db.collection('publicDrivers').doc('DL_$dlKey').set({
-        'name': driver.name,
-        'phone': driver.phone,
-        'dlNum': driver.dlNum,
-        'isBlacklisted': driver.isBlacklisted,
-        'blacklistReason': driver.blacklistReason,
-        'trustPoints': driver.trustPoints,
-        'isVerifiedBadge': driver.isVerifiedBadge,
-        'violations': driver.violations,
-        'reportedByUid': uid,
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      await _db
+          .collection('driverReputation')
+          .doc(_reputationKey(driver.dlNum))
+          .set(rep);
     }
   }
 
-  // PUBLIC: search driver by phone or DL number
+  // One-way key: last 10 digits for a phone number, or the cleaned licence
+  // number, scrambled with SHA-256. The same input always gives the same key.
+  static String _reputationKey(String raw) {
+    final cleaned = raw.replaceAll(RegExp(r'[\s-]'), '').toUpperCase();
+    final isPhone = RegExp(r'^\+?[0-9]{10,}$').hasMatch(cleaned);
+    final digits = cleaned.replaceAll(RegExp(r'[^0-9]'), '');
+    final normal = isPhone ? digits.substring(digits.length - 10) : cleaned;
+    return crypto.sha256.convert(utf8.encode(normal)).toString();
+  }
+
+  // SHARED: look up a driver's reputation by phone or licence number.
   static Future<Map<String, dynamic>?> lookupPublicDriver(String query) async {
-    if (!_ready || query.isEmpty) return null;
+    if (!_ready || query.trim().isEmpty) return null;
     try {
-      final q = query.replaceAll(RegExp(r'[\s-]'), '').toUpperCase();
-      // Try phone first
-      final byPhone = await _db.collection('publicDrivers').doc(q).get();
-      if (byPhone.exists) return byPhone.data();
-      // Try DL number
-      final byDl = await _db.collection('publicDrivers').doc('DL_$q').get();
-      if (byDl.exists) return byDl.data();
-      // Try name search (partial, case-insensitive not native in Firestore — search by prefix)
-      final byName = await _db
-          .collection('publicDrivers')
-          .where('name', isGreaterThanOrEqualTo: query)
-          .where('name', isLessThan: '${query}z')
-          .limit(5)
+      final doc = await _db
+          .collection('driverReputation')
+          .doc(_reputationKey(query))
           .get();
-      if (byName.docs.isNotEmpty) return byName.docs.first.data();
+      if (doc.exists) return doc.data();
     } catch (e) {
       debugPrint('lookupPublicDriver error: $e');
     }
     return null;
   }
 
-  // PUBLIC: search ALL reports for a driver (multiple fleet owners may have reported)
+  // SHARED: reputation for a phone number (returned as a list for older callers).
   static Future<List<Map<String, dynamic>>> lookupAllDriverReports(
       String phone) async {
-    if (!_ready || phone.isEmpty) return [];
-    try {
-      final q = phone.replaceAll(RegExp(r'[^0-9]'), '');
-      final snap = await _db
-          .collection('publicDrivers')
-          .where('phone', isEqualTo: q)
-          .get();
-      return snap.docs.map((d) => d.data()).toList();
-    } catch (e) {
-      return [];
-    }
+    final r = await lookupPublicDriver(phone);
+    return r == null ? [] : [r];
   }
 
   // ── ADMIN: SIMPLE RESOLVE (used by new admin dashboard) ──────
