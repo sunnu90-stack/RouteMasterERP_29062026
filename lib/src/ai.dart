@@ -975,10 +975,12 @@ class AiEngine {
     return null;
   }
 
-  // ── Copilot – Real AI via Google Gemini API (free tier) ──────
+  static String lastCopilotDiagnostics = 'AI has not been called yet.';
+
+  // ── Copilot – Gemini with configured live-provider fallbacks ──
   /// Builds a rich context string from live fleet data, sends it to
-  /// Gemini 2.0 Flash via the Google AI API, and returns the reply.
-  /// Falls back to heuristics if the call fails (offline / no key).
+  /// a configured live provider and returns its reply. Falls back to local
+  /// heuristics when no live provider returns usable text.
   static Future<String> copilotAnswer({
     required String question,
     required List<TripLedger> ledgers,
@@ -992,11 +994,43 @@ class AiEngine {
     // since it generates a longer answer than a normal chat question.
     int? estimatedTokenCost,
   }) async {
+    bool hasKey(String value) {
+      final key = value.trim();
+      return key.isNotEmpty && !key.startsWith('PASTE_');
+    }
+
+    final configuredProviders = <String>[
+      if (hasKey(AppConfig.geminiApiKey)) 'Gemini',
+      if (hasKey(AppConfig.groqApiKey)) 'Groq',
+      if (hasKey(AppConfig.sarvamApiKey)) 'Sarvam',
+      if (hasKey(AppConfig.openRouterApiKey)) 'OpenRouter',
+    ];
+    final missingProviders = <String>[
+      if (!hasKey(AppConfig.geminiApiKey)) 'Gemini',
+      if (!hasKey(AppConfig.groqApiKey)) 'Groq',
+      if (!hasKey(AppConfig.sarvamApiKey)) 'Sarvam',
+      if (!hasKey(AppConfig.openRouterApiKey)) 'OpenRouter',
+    ];
+    final providerResults = <String>[];
+    void updateDiagnostics(String outcome) {
+      lastCopilotDiagnostics = [
+        outcome,
+        'Configured: ${configuredProviders.isEmpty ? 'none' : configuredProviders.join(', ')}',
+        if (missingProviders.isNotEmpty)
+          'Missing: ${missingProviders.join(', ')}',
+        if (providerResults.isNotEmpty)
+          'Attempts: ${providerResults.join('; ')}',
+      ].join('\n');
+    }
+
     // ── 0. Enforce this plan's monthly AI token cap ────────────────
     final int tokenCost =
         estimatedTokenCost ?? AiUsageLimits.copilotChatCostTokens;
     final blocked = await AiUsageGuard.checkAndConsume(tokenCost, tier);
-    if (blocked != null) return blocked;
+    if (blocked != null) {
+      updateDiagnostics('AI request blocked by the monthly usage limit.');
+      return blocked;
+    }
 
     // ── 1. Build live data context ───────────────────────────────
     final totalPending = ledgers.fold(
@@ -1129,7 +1163,7 @@ $recentTrips
       ],
     });
 
-    // ── 3. Call AI API chain: Gemini 2.5 → Gemini 1.5 → OpenRouter ──
+    // ── 3. Try Gemini, Groq, Sarvam, OpenRouter, then no-key fallback ──
     try {
       // Gemini free-tier models — try most stable first
       // Get a free key at: aistudio.google.com (no card needed)
@@ -1144,15 +1178,17 @@ $recentTrips
       http.Response response = http.Response('{}', 0);
 
       // ── Try Gemini models in order ────────────────────────────
-      if (AppConfig.geminiApiKey.isNotEmpty &&
-          !AppConfig.geminiApiKey.startsWith('PASTE_')) {
+      if (hasKey(AppConfig.geminiApiKey)) {
         for (final modelUrl in geminiModels) {
-          final url = '$modelUrl?key=${AppConfig.geminiApiKey}';
+          final modelName = modelUrl.split('/').last.split(':').first;
           try {
             response = await http
                 .post(
-                  Uri.parse(url),
-                  headers: {'Content-Type': 'application/json'},
+                  Uri.parse(modelUrl),
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'x-goog-api-key': AppConfig.geminiApiKey.trim(),
+                  },
                   body: jsonEncode({
                     'contents': geminiMessages,
                     'generationConfig': {
@@ -1162,12 +1198,34 @@ $recentTrips
                   }),
                 )
                 .timeout(const Duration(seconds: 20));
-            debugPrint('Gemini tried: $modelUrl → ${response.statusCode}');
-            if (response.statusCode == 200) break;
+            debugPrint('Gemini ($modelName) → ${response.statusCode}');
+            if (response.statusCode == 200) {
+              final text = _extractGeminiText(response.body);
+              if (text != null) {
+                providerResults.add('Gemini ($modelName): OK');
+                updateDiagnostics('Live AI response from Gemini.');
+                return text;
+              }
+              providerResults
+                  .add('Gemini ($modelName): HTTP 200 without usable text');
+              response = http.Response(response.body, 502);
+            } else {
+              providerResults
+                  .add('Gemini ($modelName): HTTP ${response.statusCode}');
+            }
             // 403/400 = bad key; 404 on all models = key rejected across board
-            if (response.statusCode == 403 || response.statusCode == 400) break;
+            if (response.statusCode == 403 ||
+                response.statusCode == 400 ||
+                response.statusCode == 429) {
+              break;
+            }
             // Continue to next model on 404 (model may not be available for this key tier)
-          } catch (_) {
+          } on TimeoutException {
+            providerResults.add('Gemini ($modelName): timeout');
+            break;
+          } catch (e) {
+            providerResults
+                .add('Gemini ($modelName): request error (${e.runtimeType})');
             continue;
           }
         }
@@ -1191,39 +1249,45 @@ $recentTrips
           if (txt.isNotEmpty) oaiMessages.add({'role': role, 'content': txt});
         }
 
-        // ── Fallback A: Groq (free, fast — console.groq.com) ──────────
-        if (AppConfig.groqApiKey.isNotEmpty &&
-            !AppConfig.groqApiKey.startsWith('PASTE_')) {
+        // ── Fallback A: Groq chat completion ─────────────────────────
+        if (hasKey(AppConfig.groqApiKey)) {
           try {
             response = await http
                 .post(
                   Uri.parse('https://api.groq.com/openai/v1/chat/completions'),
                   headers: {
                     'Content-Type': 'application/json',
-                    'Authorization': 'Bearer ${AppConfig.groqApiKey}',
+                    'Authorization': 'Bearer ${AppConfig.groqApiKey.trim()}',
                   },
                   body: jsonEncode({
-                    'model': 'llama-3.1-8b-instant',
+                    'model': 'openai/gpt-oss-20b',
                     'messages': oaiMessages,
-                    'max_tokens': 800,
-                    'temperature': 0.4,
+                    'max_completion_tokens': 800,
                   }),
                 )
                 .timeout(const Duration(seconds: 20));
             debugPrint('Groq → ${response.statusCode}');
             if (response.statusCode == 200) {
               final t = _extractOpenAiText(response.body);
-              if (t != null) return t;
-              debugPrint('Groq 200 but unparsable: '
-                  '${response.body.length > 300 ? response.body.substring(0, 300) : response.body}');
+              if (t != null) {
+                providerResults.add('Groq: OK');
+                updateDiagnostics('Live AI response from Groq.');
+                return t;
+              }
+              providerResults.add('Groq: HTTP 200 without usable text');
+              response = http.Response(response.body, 502);
+            } else {
+              providerResults.add('Groq: HTTP ${response.statusCode}');
             }
-          } catch (_) {}
+          } on TimeoutException {
+            providerResults.add('Groq: timeout');
+          } catch (e) {
+            providerResults.add('Groq: request error (${e.runtimeType})');
+          }
         }
 
         // ── Fallback B: Sarvam AI (free, 10 Indian languages — dashboard.sarvam.ai) ──
-        if (response.statusCode != 200 &&
-            AppConfig.sarvamApiKey.isNotEmpty &&
-            !AppConfig.sarvamApiKey.startsWith('PASTE_')) {
+        if (response.statusCode != 200 && hasKey(AppConfig.sarvamApiKey)) {
           try {
             // Sarvam uses OpenAI-compatible chat completions
             // Model: sarvam-2b (multilingual, supports Hindi/Gujarati/Punjabi/Marathi etc.)
@@ -1236,7 +1300,8 @@ $recentTrips
                   Uri.parse('https://api.sarvam.ai/v1/chat/completions'),
                   headers: {
                     'Content-Type': 'application/json',
-                    'api-subscription-key': AppConfig.sarvamApiKey,
+                    'api-subscription-key': AppConfig.sarvamApiKey.trim(),
+                    'Authorization': 'Bearer ${AppConfig.sarvamApiKey.trim()}',
                   },
                   body: jsonEncode({
                     'model': 'sarvam-105b',
@@ -1250,27 +1315,33 @@ $recentTrips
             debugPrint('Sarvam AI → ${response.statusCode}');
             if (response.statusCode == 200) {
               final t = _extractOpenAiText(response.body);
-              if (t != null) return t;
-              // 200 but neither content nor text field had usable data —
-              // print the raw shape so we can see where the text lives.
-              debugPrint('Sarvam 200 but unparsable. Raw body: '
-                  '${response.body.length > 800 ? response.body.substring(0, 800) : response.body}');
+              if (t != null) {
+                providerResults.add('Sarvam: OK');
+                updateDiagnostics('Live AI response from Sarvam.');
+                return t;
+              }
+              providerResults.add('Sarvam: HTTP 200 without usable text');
+              response = http.Response(response.body, 502);
+            } else {
+              providerResults.add('Sarvam: HTTP ${response.statusCode}');
             }
+          } on TimeoutException {
+            providerResults.add('Sarvam: timeout');
           } catch (e) {
-            debugPrint('Sarvam AI threw: $e');
+            providerResults.add('Sarvam: request error (${e.runtimeType})');
           }
         }
 
         // ── Fallback C: OpenRouter auto (picks best model automatically) ──
-        if (AppConfig.openRouterApiKey.length > 10 &&
-            !AppConfig.openRouterApiKey.startsWith('PASTE_')) {
+        if (hasKey(AppConfig.openRouterApiKey)) {
           try {
             response = await http
                 .post(
                   Uri.parse('https://openrouter.ai/api/v1/chat/completions'),
                   headers: {
                     'Content-Type': 'application/json',
-                    'Authorization': 'Bearer ${AppConfig.openRouterApiKey}',
+                    'Authorization':
+                        'Bearer ${AppConfig.openRouterApiKey.trim()}',
                     'HTTP-Referer': 'https://routemaster.app',
                     'X-Title': 'NavGati ERP',
                   },
@@ -1291,12 +1362,24 @@ $recentTrips
               debugPrint(
                   'OpenRouter served by: ${data?['model'] ?? 'unknown'}');
               final t = _extractOpenAiText(response.body);
-              if (t != null) return t;
+              if (t != null) {
+                providerResults.add('OpenRouter: OK');
+                updateDiagnostics('Live AI response from OpenRouter.');
+                return t;
+              }
+              providerResults.add('OpenRouter: HTTP 200 without usable text');
+              response = http.Response(response.body, 502);
+            } else {
+              providerResults.add('OpenRouter: HTTP ${response.statusCode}');
             }
-          } catch (_) {}
+          } on TimeoutException {
+            providerResults.add('OpenRouter: timeout');
+          } catch (e) {
+            providerResults.add('OpenRouter: request error (${e.runtimeType})');
+          }
         }
 
-        // ── Fallback C: Pollinations.ai — no key needed ────────────
+        // ── Fallback D: Pollinations.ai — no key needed ────────────
         if (response.statusCode != 200) {
           try {
             // Build messages list
@@ -1335,14 +1418,29 @@ $recentTrips
             debugPrint('Pollinations → ${pResp.statusCode}');
             if (pResp.statusCode == 200 && pResp.body.isNotEmpty) {
               final t = _extractOpenAiText(pResp.body);
-              if (t != null) return t;
+              if (t != null) {
+                providerResults.add('Pollinations: OK');
+                updateDiagnostics('Live AI response from Pollinations.');
+                return t;
+              }
               // Pollinations sometimes returns plain text, not JSON
               final raw = pResp.body.trim();
               if (raw.isNotEmpty && raw.length > 10 && !raw.startsWith('{')) {
+                providerResults.add('Pollinations: plain-text response');
+                updateDiagnostics('Live AI response from Pollinations.');
                 return raw;
               }
+              providerResults.add('Pollinations: HTTP 200 without usable text');
+              response = http.Response(pResp.body, 502);
+            } else {
+              providerResults.add('Pollinations: HTTP ${pResp.statusCode}');
             }
-          } catch (_) {}
+          } on TimeoutException {
+            providerResults.add('Pollinations: timeout');
+          } catch (e) {
+            providerResults
+                .add('Pollinations: request error (${e.runtimeType})');
+          }
         }
       }
 
@@ -1352,81 +1450,44 @@ $recentTrips
         // collapses a real success into "empty response".
         final text = _extractGeminiText(response.body) ??
             _extractOpenAiText(response.body);
-        if (text != null) return text;
+        if (text != null) {
+          updateDiagnostics('Live AI response received.');
+          return text;
+        }
         final data = _tryJsonMap(response.body);
         final fr = data?['candidates']?[0]?['finishReason'] as String? ?? '';
-        return fr == 'SAFETY'
-            ? '⚠️ Blocked by safety filter. Please rephrase.'
-            : '⚠️ AI returned empty response. Try again.';
-      } else if (response.statusCode == 0) {
-        await AiUsageGuard.refund(tokenCost);
-        return '⚠️ Live AI is unavailable right now. Showing the latest local analysis instead:\n\n${_localCopilotAnswer(question: question, ledgers: ledgers, bankEntries: bankEntries, tickets: tickets, fleet: fleet, reason: 'no provider response')}';
-      } else if (response.statusCode == 400) {
-        await AiUsageGuard.refund(tokenCost);
-        try {
-          final b = jsonDecode(response.body) as Map<String, dynamic>;
-          final msg = b['error']?['message'] ??
-              response.body.substring(0, response.body.length.clamp(0, 150));
-          return '⚠️ Gemini 400: $msg\n\nLocal: ${_localCopilotAnswer(question: question, ledgers: ledgers, bankEntries: bankEntries, tickets: tickets, fleet: fleet)}';
-        } catch (_) {
-          return _localCopilotAnswer(
-              question: question,
-              ledgers: ledgers,
-              bankEntries: bankEntries,
-              tickets: tickets,
-              fleet: fleet,
-              reason: 'Gemini 400');
-        }
-      } else if (response.statusCode == 403) {
-        await AiUsageGuard.refund(tokenCost);
-        return '🔑 Gemini API key is invalid or expired.\n\nGet a free key in 2 minutes:\n1. Visit aistudio.google.com\n2. Sign in → Get API Key → Create API key\n3. Copy the key (starts with AIzaSy...)\n4. In AppConfig replace geminiApiKey with the new key\n\nFree tier: 1,500 requests/day, no card needed.\n\n📊 Local analysis:\n${_localCopilotAnswer(question: question, ledgers: ledgers, bankEntries: bankEntries, tickets: tickets, fleet: fleet)}';
-      } else if (response.statusCode == 429) {
-        await AiUsageGuard.refund(tokenCost);
-        return _localCopilotAnswer(
-            question: question,
-            ledgers: ledgers,
-            bankEntries: bankEntries,
-            tickets: tickets,
-            fleet: fleet,
-            reason: 'Gemini rate limit');
-      } else if (response.statusCode == 404) {
-        await AiUsageGuard.refund(tokenCost);
-        return _localCopilotAnswer(
-            question: question,
-            ledgers: ledgers,
-            bankEntries: bankEntries,
-            tickets: tickets,
-            fleet: fleet,
-            reason: 'AI unavailable');
-      } else {
-        await AiUsageGuard.refund(tokenCost);
-        // Both Gemini and OpenRouter failed — return clean local analysis
-        return '⚠️ AI service unavailable (status ${response.statusCode}). Showing local analysis:\n\n${_localCopilotAnswer(question: question, ledgers: ledgers, bankEntries: bankEntries, tickets: tickets, fleet: fleet)}';
+        providerResults.add(fr == 'SAFETY'
+            ? 'Gemini: response blocked by safety filter'
+            : 'Last provider: HTTP 200 without usable text');
       }
-    } on TimeoutException {
       await AiUsageGuard.refund(tokenCost);
-      return '⏱️ AI request timed out. Check your internet connection and try again.\n\nLocal: ${_localCopilotAnswer(question: question, ledgers: ledgers, bankEntries: bankEntries, tickets: tickets, fleet: fleet)}';
-    } catch (e) {
-      await AiUsageGuard.refund(tokenCost);
-      final es = e.toString();
-      if (es.contains('XMLHttpRequest') ||
-          es.contains('SocketException') ||
-          es.contains('CORS')) {
-        return _localCopilotAnswer(
-            question: question,
-            ledgers: ledgers,
-            bankEntries: bankEntries,
-            tickets: tickets,
-            fleet: fleet,
-            reason: 'network/CORS');
-      }
+      updateDiagnostics(
+          'No live provider returned a usable response; local analysis is active.');
       return _localCopilotAnswer(
           question: question,
           ledgers: ledgers,
           bankEntries: bankEntries,
           tickets: tickets,
           fleet: fleet,
-          reason: es.replaceAll("Exception: ", ""));
+          reason: providerResults.join('; '));
+    } on TimeoutException {
+      await AiUsageGuard.refund(tokenCost);
+      providerResults.add('AI request timed out');
+      updateDiagnostics(
+          'No live provider returned a usable response; local analysis is active.');
+      return '⏱️ AI request timed out. Check your internet connection and try again.\n\nLocal: ${_localCopilotAnswer(question: question, ledgers: ledgers, bankEntries: bankEntries, tickets: tickets, fleet: fleet)}';
+    } catch (e) {
+      await AiUsageGuard.refund(tokenCost);
+      providerResults.add('AI request error (${e.runtimeType})');
+      updateDiagnostics(
+          'No live provider returned a usable response; local analysis is active.');
+      return _localCopilotAnswer(
+          question: question,
+          ledgers: ledgers,
+          bankEntries: bankEntries,
+          tickets: tickets,
+          fleet: fleet,
+          reason: 'AI request error (${e.runtimeType})');
     }
   }
 
@@ -1442,9 +1503,10 @@ $recentTrips
   }) async {
     lastCaptureError = '';
 
-    if (AppConfig.geminiApiKey.isEmpty) {
+    final geminiKey = AppConfig.geminiApiKey.trim();
+    if (geminiKey.isEmpty || geminiKey.startsWith('PASTE_')) {
       lastCaptureError = 'LR and WhatsApp note reading needs a Gemini API key. '
-          'Build with --dart-define=GEMINI_API_KEY=your_key.';
+          'Add GEMINI_API_KEY to the repository-root keys.json and rebuild.';
       return null;
     }
 
@@ -1493,12 +1555,14 @@ Rules:
     ];
 
     for (final modelUrl in geminiModels) {
-      final url = '$modelUrl?key=${AppConfig.geminiApiKey}';
       try {
         final response = await http
             .post(
-              Uri.parse(url),
-              headers: {'Content-Type': 'application/json'},
+              Uri.parse(modelUrl),
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': geminiKey,
+              },
               body: jsonEncode({
                 'contents': [
                   {
@@ -1824,14 +1888,7 @@ class _AiControlTowerScreenState extends State<AiControlTowerScreen>
       // Keep persistent chat to last 40 messages
       if (_persistentChat.length > 40) _persistentChat.removeAt(0);
       _aiTyping = false;
-      // Track if AI actually worked or fell back to local
-      if (answer.contains('🚫')) {
-        _aiStatusMsg = 'Monthly AI limit reached';
-      } else if (answer.startsWith('🔑') || answer.startsWith('⏱️')) {
-        _aiStatusMsg = 'Live AI provider unavailable; local analysis is active';
-      } else {
-        _aiStatusMsg = '';
-      }
+      _aiStatusMsg = AiEngine.lastCopilotDiagnostics;
     });
     Future.delayed(const Duration(milliseconds: 100), () {
       if (_scrollCtrl.hasClients)
@@ -3336,6 +3393,8 @@ class _AiControlTowerScreenState extends State<AiControlTowerScreen>
 
   // ─── Copilot Tab ─────────────────────────────────────────────
   Widget _buildCopilotTab() {
+    final liveAiConnected = _aiStatusMsg.startsWith('Live AI response');
+    final statusColor = liveAiConnected ? kSuccess : kWarning;
     final quickQ = [
       '💰 Show pending collections with party names and exact amounts',
       '📉 Which trips are loss-making and why? Give specific reasons',
@@ -3380,21 +3439,27 @@ class _AiControlTowerScreenState extends State<AiControlTowerScreen>
             margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
-                color: kWarning.withValues(alpha: 0.08),
+                color: statusColor.withValues(alpha: 0.08),
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: kWarning.withValues(alpha: 0.3))),
+                border: Border.all(color: statusColor.withValues(alpha: 0.3))),
             child: Row(children: [
-              Icon(Icons.wifi_off_rounded, color: kWarning, size: 16),
+              Icon(
+                  liveAiConnected
+                      ? Icons.cloud_done_rounded
+                      : Icons.info_outline_rounded,
+                  color: statusColor,
+                  size: 16),
               const SizedBox(width: 8),
               Expanded(
                   child: Text(_aiStatusMsg,
                       style: TextStyle(
-                          color: kWarning,
+                          color: statusColor,
                           fontSize: 11,
                           fontWeight: FontWeight.w600))),
               GestureDetector(
                   onTap: () => setState(() => _aiStatusMsg = ''),
-                  child: Icon(Icons.close_rounded, color: kWarning, size: 16)),
+                  child:
+                      Icon(Icons.close_rounded, color: statusColor, size: 16)),
             ])),
       Expanded(
         child: ListView.builder(

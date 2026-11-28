@@ -39,7 +39,7 @@ class AppConfig {
   // https://huggingface.co/google/gemma-2-2b-it-GGUF/resolve/main/gemma-2-2b-it-Q4_K_M.gguf
   // Put it at /data/user/0/<packageName>/files/gemma.gguf on the device
   // Then set useLocalModel = true. Requires flutter_llm_inference package (add to pubspec).
-  // For now this flag is false — app uses Gemini → OpenRouter → local analysis chain.
+  // For now this flag is false — the app uses configured remote providers, then local analysis.
   static const bool useLocalModel = false;
   // ── MSG91 WhatsApp OTP ─────────────────────────────────────────────────
   // Step 1: Sign up free at msg91.com

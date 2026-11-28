@@ -61,8 +61,8 @@ class FirebaseService {
           } else if (e.code == 'app-not-authorized') {
             msg =
                 'App not authorized. Add SHA-1 fingerprint to Firebase Console:\n'
-                '1. Run: keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android\n'
-                '2. Copy SHA-1 → Firebase Console → Project Settings → Your Android App → Add fingerprint';
+                '1. Run: cd android; .\\gradlew signingReport\n'
+                '2. Add the SHA-1 and SHA-256 for the installed build\'s signing certificate in Firebase Console → Project Settings → Your Android App.';
           } else if (e.code == 'network-request-failed') {
             msg = 'Network error. Check internet connection.';
           } else if (e.code == 'quota-exceeded') {
@@ -70,7 +70,7 @@ class FirebaseService {
                 'SMS quota exceeded for today. Try tomorrow or use test numbers in Firebase Console.';
           } else if (e.code == 'missing-client-identifier') {
             msg =
-                'SHA-1 fingerprint missing. Add it in Firebase Console → Project Settings → Android App.';
+                'SHA-1 fingerprint missing. Run cd android; .\\gradlew signingReport, then add the installed build\'s SHA-1 and SHA-256 in Firebase Console → Project Settings → Android App.';
           }
           onError(msg);
         },
