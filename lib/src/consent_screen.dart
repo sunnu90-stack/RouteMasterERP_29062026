@@ -113,7 +113,25 @@ class _ConsentGateState extends State<ConsentGate> {
                       value: _agreeDocuments,
                       onChanged: (v) => setState(() => _agreeDocuments = v),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 4),
+                    Wrap(spacing: 8, children: [
+                      TextButton(
+                        onPressed: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                                builder: (_) =>
+                                    const LegalDocScreen.privacy())),
+                        child: const Text('Read Privacy Policy'),
+                      ),
+                      TextButton(
+                        onPressed: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                                builder: (_) => const LegalDocScreen.terms())),
+                        child: const Text('Read Terms of Service'),
+                      ),
+                    ]),
+                    const SizedBox(height: 8),
                     const Text(
                       'You have the right to access or delete your data at '
                       'any time from Settings. Required data is the minimum '
@@ -703,8 +721,140 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
                   subtitle: const Text('Permanently remove your account.'),
                   onTap: _confirmDelete,
                 ),
+                const Divider(),
+                ListTile(
+                  leading: const Icon(Icons.privacy_tip_outlined),
+                  title: const Text('Privacy Policy'),
+                  onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) => const LegalDocScreen.privacy())),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.description_outlined),
+                  title: const Text('Terms of Service'),
+                  onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) => const LegalDocScreen.terms())),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.support_agent_rounded),
+                  title: const Text('Grievance Officer'),
+                  subtitle: const Text('Raise a complaint about your data'),
+                  onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) => const GrievanceScreen())),
+                ),
               ],
             ),
+    );
+  }
+}
+
+// ============================================================
+// LegalDocScreen — shows the Privacy Policy or Terms of Service.
+// Text comes from LegalConfig (config.dart). If a hosted URL is set,
+// an "Open online version" button appears.
+// ============================================================
+class LegalDocScreen extends StatelessWidget {
+  final String title;
+  final String body;
+  final String url;
+
+  const LegalDocScreen.privacy({super.key})
+      : title = 'Privacy Policy',
+        body = LegalConfig.privacyPolicyText,
+        url = LegalConfig.privacyPolicyUrl;
+
+  const LegalDocScreen.terms({super.key})
+      : title = 'Terms of Service',
+        body = LegalConfig.termsText,
+        url = LegalConfig.termsUrl;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(title)),
+      body: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          SelectableText(body,
+              style: const TextStyle(fontSize: 13, height: 1.5)),
+          if (url.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.open_in_new_rounded),
+              label: const Text('Open online version'),
+              onPressed: () => launchUrl(Uri.parse(url),
+                  mode: LaunchMode.externalApplication),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+// ============================================================
+// GrievanceScreen — DPDP grievance contact.
+// Reads Firestore appConfig/legal (set from the admin dashboard);
+// falls back to the placeholders in LegalConfig.
+// ============================================================
+class GrievanceScreen extends StatelessWidget {
+  const GrievanceScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Grievance Officer')),
+      body: FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+        future: FirebaseFirestore.instance
+            .collection('appConfig')
+            .doc('legal')
+            .get(),
+        builder: (ctx, snap) {
+          final d = snap.data?.data() ?? const <String, dynamic>{};
+          final name =
+              (d['grievanceName'] as String?) ?? LegalConfig.grievanceName;
+          final email =
+              (d['grievanceEmail'] as String?) ?? LegalConfig.grievanceEmail;
+          final address = (d['grievanceAddress'] as String?) ??
+              LegalConfig.grievanceAddress;
+          return ListView(
+            padding: const EdgeInsets.all(20),
+            children: [
+              const Text(
+                'If you have a complaint about how your personal data is '
+                'handled, contact our Grievance Officer.',
+                style: TextStyle(fontSize: 14, color: Color(0xFF475569)),
+              ),
+              const SizedBox(height: 16),
+              ListTile(
+                  leading: const Icon(Icons.person_outline), title: Text(name)),
+              ListTile(
+                leading: const Icon(Icons.email_outlined),
+                title: Text(email),
+                onTap: () => launchUrl(Uri.parse(
+                    'mailto:$email?subject=NavGati%20data%20grievance')),
+              ),
+              ListTile(
+                  leading: const Icon(Icons.location_on_outlined),
+                  title: Text(address)),
+              const SizedBox(height: 12),
+              const Text(LegalConfig.grievanceResponse,
+                  style: TextStyle(fontSize: 13)),
+              const SizedBox(height: 8),
+              const Text(
+                'If you are not satisfied with our response, you may '
+                'approach the Data Protection Board of India.',
+                style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 }

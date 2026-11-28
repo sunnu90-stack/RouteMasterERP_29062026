@@ -6781,29 +6781,165 @@ class SharedEventsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Shared Events'),
+        title: const Text('Notifications'),
         backgroundColor: const Color(0xFF0EA5E9),
         actions: [
           IconButton(
             icon: const Icon(Icons.done_all),
-            onPressed: onMarkAllRead,
+            onPressed: () {
+              onMarkAllRead();
+              _markMessagesRead();
+            },
             tooltip: 'Mark all as read',
           ),
         ],
       ),
-      body: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text('Events for ${userProfile.companyName}'),
-            Text('Total ledgers: ${ledgers.length}'),
-            const SizedBox(height: 20),
-            const Text('Shared Events Screen - Coming Soon'),
-          ],
-        ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          _sectionTitle('Payment alerts'),
+          ..._paymentAlerts(),
+          const SizedBox(height: 12),
+          _sectionTitle('Messages'),
+          StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+            stream: _messagesStream(),
+            builder: (ctx, snap) {
+              final docs = snap.data?.docs ?? const [];
+              if (docs.isEmpty) return _note('No messages yet.');
+              return Column(children: [
+                for (final doc in docs)
+                  _tile(
+                    icon: Icons.mark_email_unread_rounded,
+                    title: (doc.data()['message'] as String?) ??
+                        (doc.data()['title'] as String?) ??
+                        'Message',
+                    subtitle: _when(doc.data()['timestamp']),
+                    unread: doc.data()['isRead'] == false,
+                  ),
+              ]);
+            },
+          ),
+          const SizedBox(height: 12),
+          _sectionTitle('Announcements'),
+          StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+            stream: FirebaseFirestore.instance
+                .collection('broadcasts')
+                .orderBy('sentAt', descending: true)
+                .limit(20)
+                .snapshots(),
+            builder: (ctx, snap) {
+              final docs = snap.data?.docs ?? const [];
+              if (docs.isEmpty) return _note('No announcements yet.');
+              return Column(children: [
+                for (final doc in docs)
+                  _tile(
+                    icon: Icons.campaign_rounded,
+                    title: (doc.data()['title'] as String?) ?? 'NavGati',
+                    subtitle: [
+                      (doc.data()['body'] as String?) ?? '',
+                      _when(doc.data()['sentAt']),
+                    ].where((s) => s.isNotEmpty).join('\n'),
+                  ),
+              ]);
+            },
+          ),
+        ],
       ),
     );
   }
+
+  // ── helpers ──────────────────────────────────────────────────
+  List<Widget> _paymentAlerts() {
+    final due = ledgers
+        .where((l) => (l.isPaymentOverdue || l.isDueSoon) && l.partyPending > 0)
+        .toList();
+    if (due.isEmpty) return [_note('No payments due. All clear ✓')];
+    return [
+      for (final l in due)
+        _tile(
+          icon: l.isPaymentOverdue
+              ? Icons.error_outline_rounded
+              : Icons.schedule_rounded,
+          title:
+              '${l.partyName} — ₹${l.partyPending.toStringAsFixed(0)} ${l.isPaymentOverdue ? "overdue" : "due soon"}',
+          subtitle: '${l.vehicleNo}  ·  ${l.route}',
+          unread: l.isPaymentOverdue,
+        ),
+    ];
+  }
+
+  Stream<QuerySnapshot<Map<String, dynamic>>> _messagesStream() {
+    final uid = FirebaseService.currentUser?.uid;
+    if (uid == null) return const Stream.empty();
+    return FirebaseFirestore.instance
+        .collection('users')
+        .doc(uid)
+        .collection('notifications')
+        .orderBy('timestamp', descending: true)
+        .limit(50)
+        .snapshots();
+  }
+
+  Future<void> _markMessagesRead() async {
+    final uid = FirebaseService.currentUser?.uid;
+    if (uid == null) return;
+    try {
+      final unread = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .collection('notifications')
+          .where('isRead', isEqualTo: false)
+          .get();
+      final batch = FirebaseFirestore.instance.batch();
+      for (final d in unread.docs) {
+        batch.update(d.reference, {'isRead': true});
+      }
+      await batch.commit();
+    } catch (_) {}
+  }
+
+  String _when(dynamic ts) {
+    if (ts is! Timestamp) return '';
+    final d = ts.toDate();
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(d.day)}/${two(d.month)}/${d.year}  ${two(d.hour)}:${two(d.minute)}';
+  }
+
+  Widget _sectionTitle(String t) => Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: Text(t,
+            style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFF475569))),
+      );
+
+  Widget _note(String t) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Text(t,
+            style: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8))),
+      );
+
+  Widget _tile(
+          {required IconData icon,
+          required String title,
+          String subtitle = '',
+          bool unread = false}) =>
+      Card(
+        elevation: 0,
+        color: unread ? const Color(0xFFFFF7ED) : const Color(0xFFF8FAFC),
+        child: ListTile(
+          leading: Icon(icon,
+              color:
+                  unread ? const Color(0xFFEA580C) : const Color(0xFF0EA5E9)),
+          title: Text(title,
+              style:
+                  const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          subtitle: subtitle.isEmpty
+              ? null
+              : Text(subtitle, style: const TextStyle(fontSize: 11)),
+        ),
+      );
 }
 
 // ================================================================

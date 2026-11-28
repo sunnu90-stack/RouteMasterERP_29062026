@@ -27,6 +27,9 @@ class _MainShellState extends ConsumerState<MainShell>
   UserProfile userProfile = UserProfile();
   SubscriptionInfo subscription = SubscriptionInfo();
   bool _notifsSeen = false; // tracks whether user has seen current alerts
+  bool _offline = false; // true when Firestore is serving cached data only
+  bool _syncPending = false; // true while local changes wait to upload
+  StreamSubscription? _syncSub;
   String _lastLoadedUid = ''; // tracks which user's data is currently loaded
   final DateTime _appOpenTime = DateTime.now(); // used to filter old broadcasts
   List<TripLedger> ledgers = [];
@@ -86,6 +89,10 @@ class _MainShellState extends ConsumerState<MainShell>
   void initState() {
     super.initState();
     _load();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _watchSyncState();
+      _checkMinVersion();
+    });
     _etaExpiryTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (!mounted) return;
       if (_expireTripsPastEta()) setState(() {});
@@ -596,6 +603,7 @@ class _MainShellState extends ConsumerState<MainShell>
     _driverSub?.cancel();
     _fleetSub?.cancel();
     _broadcastSub?.cancel();
+    _syncSub?.cancel();
     super.dispose();
   }
 
@@ -1869,6 +1877,144 @@ class _MainShellState extends ConsumerState<MainShell>
             }));
   }
 
+  // ── ADMIN GATE: PIN + account must be listed in Firestore /admins ──
+  Future<void> _tryOpenAdmin(BuildContext dialogCtx, String pin) async {
+    if (!AppConfig.validatePin(pin)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Wrong PIN'), backgroundColor: Colors.red));
+      return;
+    }
+    final isAdmin = await FirebaseService.isAdminAccount();
+    if (!mounted) return;
+    if (!isAdmin) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('This account is not registered as an admin.'),
+          backgroundColor: Colors.red));
+      return;
+    }
+    if (dialogCtx.mounted) Navigator.pop(dialogCtx);
+    FirebaseService.logAdminAction('admin_panel_opened');
+    Navigator.push(context,
+        MaterialPageRoute(builder: (_) => const AdvancedAdminScreen()));
+  }
+
+  // ── OFFLINE / SYNC BANNER ─────────────────────────────────────
+  void _watchSyncState() {
+    final uid = FirebaseService.currentUser?.uid;
+    if (!FirebaseService.isReady || uid == null) return;
+    _syncSub?.cancel();
+    _syncSub = FirebaseFirestore.instance
+        .collection('users/$uid/ledgers')
+        .snapshots(includeMetadataChanges: true)
+        .listen((s) {
+      if (!mounted) return;
+      final offline = s.metadata.isFromCache;
+      final pending = s.metadata.hasPendingWrites;
+      if (offline != _offline || pending != _syncPending) {
+        setState(() {
+          _offline = offline;
+          _syncPending = pending;
+        });
+      }
+    }, onError: (_) {});
+  }
+
+  Widget _syncBanner() {
+    final text = _offline
+        ? 'You are offline. Changes are saved on this phone and will sync automatically.'
+        : 'Syncing your latest changes…';
+    return Material(
+      color: _offline ? const Color(0xFFB45309) : const Color(0xFF0F766E),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        child: Row(children: [
+          Icon(_offline ? Icons.cloud_off_rounded : Icons.cloud_sync_rounded,
+              color: Colors.white, size: 16),
+          const SizedBox(width: 8),
+          Expanded(
+              child: Text(text,
+                  style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600))),
+        ]),
+      ),
+    );
+  }
+
+  // ── FORCE / SOFT UPDATE (reads Firestore appConfig/android) ───
+  Future<void> _checkMinVersion() async {
+    if (!FirebaseService.isReady || FirebaseService.currentUser == null) return;
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('appConfig')
+          .doc('android')
+          .get();
+      final d = doc.data();
+      if (d == null || !mounted) return;
+      final minBuild = (d['minBuild'] as num?)?.toInt() ?? 0;
+      final latestBuild = (d['latestBuild'] as num?)?.toInt() ?? 0;
+      final url = (d['updateUrl'] as String?) ?? '';
+      final message = (d['message'] as String?) ??
+          'Please update NavGati to keep using the app.';
+      Future<void> openStore() async {
+        if (url.isEmpty) return;
+        await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+      }
+
+      if (AppConfig.buildNumber < minBuild) {
+        await showDialog(
+          context: context,
+          barrierDismissible: false,
+          builder: (c) => PopScope(
+            canPop: false,
+            child: AlertDialog(
+              title: const Text('Update required'),
+              content: Text(message),
+              actions: [
+                ElevatedButton(
+                    onPressed: openStore, child: const Text('Update now')),
+              ],
+            ),
+          ),
+        );
+      } else if (AppConfig.buildNumber < latestBuild) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          duration: const Duration(seconds: 8),
+          content: const Text('A new version of NavGati is available.'),
+          action: url.isEmpty
+              ? null
+              : SnackBarAction(label: 'UPDATE', onPressed: openStore),
+        ));
+      }
+    } catch (_) {}
+  }
+
+  // ── BACK BUTTON: go to Home first, then ask before exiting ───
+  Future<void> _handleBack(bool didPop) async {
+    if (didPop) return;
+    if (_idx != 0) {
+      setState(() => _idx = 0);
+      return;
+    }
+    final exit = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Exit NavGati?'),
+        content: const Text('Do you want to close the app?'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Stay')),
+          ElevatedButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Exit')),
+        ],
+      ),
+    );
+    if (exit == true) SystemNavigator.pop();
+  }
+
   void _promptAdminPin() {
     final pinCtrl = TextEditingController();
     showDialog(
@@ -1893,19 +2039,7 @@ class _MainShellState extends ConsumerState<MainShell>
                   border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(10)),
                 ),
-                onSubmitted: (v) {
-                  if (AppConfig.validatePin(v)) {
-                    Navigator.pop(c);
-                    Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) => const AdvancedAdminScreen()));
-                  } else {
-                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                        content: Text('Wrong PIN'),
-                        backgroundColor: Colors.red));
-                  }
-                },
+                onSubmitted: (v) => _tryOpenAdmin(c, v),
               ),
               actions: [
                 TextButton(
@@ -1914,20 +2048,7 @@ class _MainShellState extends ConsumerState<MainShell>
                 ElevatedButton(
                     style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF0EA5E9)),
-                    onPressed: () {
-                      if (AppConfig.validatePin(pinCtrl.text)) {
-                        Navigator.pop(c);
-                        Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                                builder: (_) => const AdvancedAdminScreen()));
-                      } else {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                                content: Text('Wrong PIN'),
-                                backgroundColor: Colors.red));
-                      }
-                    },
+                    onPressed: () => _tryOpenAdmin(c, pinCtrl.text),
                     child: const Text('Enter',
                         style: TextStyle(color: Colors.white))),
               ],
@@ -14173,158 +14294,164 @@ class _MainShellState extends ConsumerState<MainShell>
               child: CircularProgressIndicator(color: Color(0xFF0F172A))));
     }
     final themeConfig = ThemeHelper.getConfig(ref.watch(appThemeProvider));
-    return UniversalScaffold(
-        extendBodyBehindAppBar: false,
-        appBar: AppBar(
-            backgroundColor: themeConfig.navBarColor,
-            foregroundColor: themeConfig.primaryTextColor,
-            title: GestureDetector(
-                onTap: () {},
-                onLongPress: _promptAdminPin,
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Container(
-                      padding: const EdgeInsets.all(6),
-                      decoration: BoxDecoration(
-                          color: themeConfig.highlightColor,
-                          borderRadius: BorderRadius.circular(8)),
-                      child: const Icon(Icons.local_shipping_rounded,
-                          color: Color(0xFFFFFFFF), size: 16)),
-                  const SizedBox(width: 8),
-                  Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text("NAVGATI",
-                            style: TextStyle(
-                                color: themeConfig.primaryTextColor,
-                                fontWeight: FontWeight.w900,
-                                letterSpacing: 0.5,
-                                fontSize: 14,
-                                height: 1.1)),
-                        Text("v${AppConfig.appVersion}",
-                            style: TextStyle(
-                                color: themeConfig.highlightColor,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 9,
-                                letterSpacing: 2)),
-                      ]),
-                ])),
-            actions: [
-              // AI Control Tower button
-              IconButton(
-                  tooltip: 'AI Control Tower',
-                  icon: Container(
-                      padding: const EdgeInsets.all(6),
-                      decoration: BoxDecoration(
-                          color: themeConfig.highlightColor
-                              .withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(10)),
-                      child: Icon(Icons.auto_awesome_rounded,
-                          color: themeConfig.highlightColor, size: 18)),
-                  onPressed: () => openAiControlTower(
-                      context: context,
-                      ledgers: _visibleLedgers,
-                      bankEntries: moduleState.bankEntries,
-                      maintenanceTickets: moduleState.maintenanceTickets,
-                      fleet: fleet,
-                      marketLoads: marketLoads,
-                      complianceVault: moduleState.complianceVault,
-                      onApplyReconciliation: (id, amt) {
-                        final i = ledgers.indexWhere((l) => l.id == id);
-                        if (i >= 0) {
-                          setState(() => ledgers[i].paymentReceived += amt);
-                          _save();
-                        }
-                      },
-                      onImportCsv: _showCSVImport)),
-              Builder(builder: (ctx) {
-                final activeAlerts = _visibleLedgers
-                    .where((l) =>
-                        (l.isPaymentOverdue || l.isDueSoon) &&
-                        l.partyPending > 0)
-                    .toList();
-                final hasUnread = activeAlerts.isNotEmpty && !_notifsSeen;
-                return IconButton(
-                    icon: Stack(children: [
+    return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) => _handleBack(didPop),
+        child: UniversalScaffold(
+            extendBodyBehindAppBar: false,
+            appBar: AppBar(
+                backgroundColor: themeConfig.navBarColor,
+                foregroundColor: themeConfig.primaryTextColor,
+                title: GestureDetector(
+                    onTap: () {},
+                    onLongPress: _promptAdminPin,
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
                       Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                              color: themeConfig.highlightColor,
+                              borderRadius: BorderRadius.circular(8)),
+                          child: const Icon(Icons.local_shipping_rounded,
+                              color: Color(0xFFFFFFFF), size: 16)),
+                      const SizedBox(width: 8),
+                      Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text("NAVGATI",
+                                style: TextStyle(
+                                    color: themeConfig.primaryTextColor,
+                                    fontWeight: FontWeight.w900,
+                                    letterSpacing: 0.5,
+                                    fontSize: 14,
+                                    height: 1.1)),
+                            Text("v${AppConfig.appVersion}",
+                                style: TextStyle(
+                                    color: themeConfig.highlightColor,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 9,
+                                    letterSpacing: 2)),
+                          ]),
+                    ])),
+                actions: [
+                  // AI Control Tower button
+                  IconButton(
+                      tooltip: 'AI Control Tower',
+                      icon: Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                              color: themeConfig.highlightColor
+                                  .withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(10)),
+                          child: Icon(Icons.auto_awesome_rounded,
+                              color: themeConfig.highlightColor, size: 18)),
+                      onPressed: () => openAiControlTower(
+                          context: context,
+                          ledgers: _visibleLedgers,
+                          bankEntries: moduleState.bankEntries,
+                          maintenanceTickets: moduleState.maintenanceTickets,
+                          fleet: fleet,
+                          marketLoads: marketLoads,
+                          complianceVault: moduleState.complianceVault,
+                          onApplyReconciliation: (id, amt) {
+                            final i = ledgers.indexWhere((l) => l.id == id);
+                            if (i >= 0) {
+                              setState(() => ledgers[i].paymentReceived += amt);
+                              _save();
+                            }
+                          },
+                          onImportCsv: _showCSVImport)),
+                  Builder(builder: (ctx) {
+                    final activeAlerts = _visibleLedgers
+                        .where((l) =>
+                            (l.isPaymentOverdue || l.isDueSoon) &&
+                            l.partyPending > 0)
+                        .toList();
+                    final hasUnread = activeAlerts.isNotEmpty && !_notifsSeen;
+                    return IconButton(
+                        icon: Stack(children: [
+                          Container(
+                              padding: const EdgeInsets.all(6),
+                              decoration: BoxDecoration(
+                                  color: themeConfig.highlightColor
+                                      .withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(10)),
+                              child: Icon(
+                                  hasUnread
+                                      ? Icons.notifications_rounded
+                                      : Icons.notifications_outlined,
+                                  color: themeConfig.primaryTextColor,
+                                  size: 20)),
+                          if (hasUnread)
+                            Positioned(
+                                top: 2,
+                                right: 2,
+                                child: Container(
+                                    width: 8,
+                                    height: 8,
+                                    decoration: BoxDecoration(
+                                        color: Colors.red,
+                                        shape: BoxShape.circle,
+                                        border: Border.all(
+                                            color: Colors.white, width: 1.5)))),
+                        ]),
+                        onPressed: () async {
+                          setState(() => _notifsSeen = true);
+                          await Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                  builder: (_) => SharedEventsScreen(
+                                        ledgers: _visibleLedgers,
+                                        userProfile: userProfile,
+                                        onMarkAllRead: () =>
+                                            setState(() => _notifsSeen = true),
+                                      )));
+                          // Do NOT reset _notifsSeen here — only reset when NEW alerts arrive
+                          // (handled in the Firestore ledger stream listener)
+                        });
+                  }),
+                  IconButton(
+                      icon: Container(
                           padding: const EdgeInsets.all(6),
                           decoration: BoxDecoration(
                               color: themeConfig.highlightColor
                                   .withValues(alpha: 0.1),
                               borderRadius: BorderRadius.circular(10)),
-                          child: Icon(
-                              hasUnread
-                                  ? Icons.notifications_rounded
-                                  : Icons.notifications_outlined,
-                              color: themeConfig.primaryTextColor,
-                              size: 20)),
-                      if (hasUnread)
-                        Positioned(
-                            top: 2,
-                            right: 2,
-                            child: Container(
-                                width: 8,
-                                height: 8,
-                                decoration: BoxDecoration(
-                                    color: Colors.red,
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                        color: Colors.white, width: 1.5)))),
-                    ]),
-                    onPressed: () async {
-                      setState(() => _notifsSeen = true);
-                      await Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => SharedEventsScreen(
-                                    ledgers: _visibleLedgers,
-                                    userProfile: userProfile,
-                                    onMarkAllRead: () =>
-                                        setState(() => _notifsSeen = true),
-                                  )));
-                      // Do NOT reset _notifsSeen here — only reset when NEW alerts arrive
-                      // (handled in the Firestore ledger stream listener)
-                    });
-              }),
-              IconButton(
-                  icon: Container(
-                      padding: const EdgeInsets.all(6),
-                      decoration: BoxDecoration(
-                          color:
-                              themeConfig.highlightColor.withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(10)),
-                      child: Icon(Icons.person_outline_rounded,
-                          color: themeConfig.primaryTextColor, size: 20)),
-                  onPressed: _openProfile),
-              const SizedBox(width: 4),
+                          child: Icon(Icons.person_outline_rounded,
+                              color: themeConfig.primaryTextColor, size: 20)),
+                      onPressed: _openProfile),
+                  const SizedBox(width: 4),
+                ]),
+            body: Stack(children: [
+              Positioned.fill(
+                  child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 500),
+                      color: themeConfig.surfaceColor)),
+              IndexedStack(index: _idx, children: _buildTabScreens()),
+              if (_offline || _syncPending)
+                Positioned(top: 0, left: 0, right: 0, child: _syncBanner()),
             ]),
-        body: Stack(children: [
-          Positioned.fill(
-              child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 500),
-                  color: themeConfig.surfaceColor)),
-          IndexedStack(index: _idx, children: _buildTabScreens())
-        ]),
-        bottomNavigationBar: Container(
-            decoration: BoxDecoration(
-              color: themeConfig.navBarColor,
-              border: Border(
-                  top: BorderSide(
-                      color: themeConfig.cardBorder.withValues(alpha: 0.8))),
-            ),
-            child: SafeArea(
-              child: BottomNavigationBar(
-                  currentIndex: _idx,
-                  type: BottomNavigationBarType.fixed,
-                  selectedItemColor: themeConfig.highlightColor,
-                  unselectedItemColor: themeConfig.secondaryTextColor,
-                  backgroundColor: Colors.transparent,
-                  selectedFontSize: 9,
-                  unselectedFontSize: 9,
-                  elevation: 0,
-                  onTap: (i) => setState(() => _idx = i),
-                  items: _buildNavItems()),
-            ))); // closes SafeArea
+            bottomNavigationBar: Container(
+                decoration: BoxDecoration(
+                  color: themeConfig.navBarColor,
+                  border: Border(
+                      top: BorderSide(
+                          color:
+                              themeConfig.cardBorder.withValues(alpha: 0.8))),
+                ),
+                child: SafeArea(
+                  child: BottomNavigationBar(
+                      currentIndex: _idx,
+                      type: BottomNavigationBarType.fixed,
+                      selectedItemColor: themeConfig.highlightColor,
+                      unselectedItemColor: themeConfig.secondaryTextColor,
+                      backgroundColor: Colors.transparent,
+                      selectedFontSize: 9,
+                      unselectedFontSize: 9,
+                      elevation: 0,
+                      onTap: (i) => setState(() => _idx = i),
+                      items: _buildNavItems()),
+                )))); // closes SafeArea + PopScope
   }
 
   // ── Tab screens list — filtered by user type ─────────────────

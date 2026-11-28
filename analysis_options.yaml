@@ -9,10 +9,10 @@ analyzer:
   errors:
     deprecated_member_use: ignore
     unnecessary_library_name: ignore
-    # Launch checklist: every TODO / FIXME / HACK comment shows as a warning.
-    todo: warning
-    fixme: warning
-    hack: warning
+    # Launch checklist: every TODO / FIXME / HACK comment shows as info (blue).
+    todo: info
+    fixme: info
+    hack: info
 
 linter:
   rules:

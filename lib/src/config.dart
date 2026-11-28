@@ -55,6 +55,8 @@ class AppConfig {
   static const bool whatsAppOtpEnabled =
       false; // flip to true after MSG91 setup
   static const String appVersion = "5.0.1";
+  // Must equal the number after "+" in pubspec.yaml (5.0.1+6 → 6).
+  static const int buildNumber = 6;
   // ── OWNER PHONES — demo data shows for these numbers, others start clean ──
   static const List<String> ownerPhones = ['9723627621', '7490027621'];
   static bool get isOwnerDevice {
@@ -108,6 +110,93 @@ class AppConfig {
 //   Pro:   ~120 copilot questions/month, or a mix incl. some photos
 //   Business / Enterprise: scaled up for higher usage
 // ══════════════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════════════
+// LEGAL — single source of truth for policy texts & grievance contact.
+// Placeholders until the documents are drafted and legally vetted.
+// ══════════════════════════════════════════════════════════════════
+class LegalConfig {
+  // TODO(launch): Add the hosted, legally vetted Privacy Policy URL.
+  static const String privacyPolicyUrl = '';
+  // TODO(launch): Add the hosted, legally vetted Terms of Service URL.
+  static const String termsUrl = '';
+
+  // TODO(launch): Replace with the appointed Grievance Officer's name, email and address.
+  static const String grievanceName = 'Grievance Officer (to be appointed)';
+  static const String grievanceEmail = 'sunnu90@gmail.com';
+  static const String grievanceAddress = 'Ahmedabad, Gujarat, India';
+  static const String grievanceResponse =
+      'We acknowledge complaints within 24 hours and aim to resolve them within 15 days.';
+
+  // TODO(launch): Replace this DRAFT Privacy Policy with the legally vetted text.
+  static const String privacyPolicyText = '''
+NavGati — Privacy Policy (DRAFT — under legal review)
+
+1. Who we are
+NavGati (operated by the RouteMaster ERP team) helps transport businesses manage trips, ledgers, fleet and drivers. For the Digital Personal Data Protection Act, 2023 (DPDP Act) we are the Data Fiduciary for the data described here.
+
+2. What we collect
+- Identity: name, phone number, email (login and contact).
+- Driver KYC: driving licence, the last 4 digits of Aadhaar, photos (driver verification).
+- Business: company name, GSTIN, trips, invoices, payments.
+- Location: vehicle/trip location, only when you turn on tracking.
+- Technical: device information and app logs (security and fixing errors).
+We never store full Aadhaar numbers and we do not sell your data.
+
+3. Why we use it
+To run your account, record trips and payments, verify drivers, provide tracking and meet legal and tax duties. We will ask again before using your data for anything new.
+
+4. Consent
+You choose what you agree to when you first open the app and can withdraw consent at any time from Settings → Privacy & Your Data.
+
+5. Sharing
+Only with service providers that run the app (Google Firebase in India, Google Maps) and, if you use them, finance partners. Never sold. Disclosed to authorities only when the law requires it.
+
+6. Storage and security
+Data is stored on servers in India, sent over encrypted connections, and each account can only see its own data.
+
+7. How long we keep it
+Financial and tax records: 8 years (Indian tax law). Driver KYC: deleted 1 year after the driver leaves. Account data: deleted when you delete your account, except records the law requires us to keep.
+
+8. Your rights
+Access a copy of your data, correct it, delete your account, withdraw consent, nominate someone, and raise a grievance. Use Settings → Privacy & Your Data, or contact the Grievance Officer.
+
+9. Grievance Officer
+See Settings → Privacy & Your Data → Grievance Officer. You may also escalate to the Data Protection Board of India.
+
+10. Changes
+We will show changes in the app and update the date of this policy.
+''';
+
+  // TODO(launch): Replace these DRAFT Terms of Service with the legally vetted text.
+  static const String termsText = '''
+NavGati — Terms of Service (DRAFT — under legal review)
+
+1. Using NavGati
+NavGati is a business tool for transport operators, their drivers and consignors. You must give correct information and keep your login (phone number and OTP) to yourself.
+
+2. Your data and records
+You own the business records you enter. You are responsible for their accuracy, including freight, payments and GST details.
+
+3. Acceptable use
+Do not misuse the app, try to access other users' data, post false loads, or upload unlawful content. Complaints and ratings about drivers or parties must be honest.
+
+4. Subscriptions and payments
+Paid plans, prices and limits are shown in the app. Fees already paid are not refundable unless the law requires it.
+
+5. Availability
+We work to keep NavGati available but cannot promise it will always be error-free. Keep your own copies of important records using the export options.
+
+6. Liability
+To the extent the law allows, we are not liable for indirect losses arising from use of the app.
+
+7. Ending your account
+You can delete your account at any time from Settings. We may suspend accounts that break these terms.
+
+8. Law
+These terms are governed by the laws of India.
+''';
+}
+
 class AiUsageLimits {
   // Tier name -> monthly token budget. Keys are lowercase; lookups are
   // case-insensitive (see capFor). Add/rename tiers here to match

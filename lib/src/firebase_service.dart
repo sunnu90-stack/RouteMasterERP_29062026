@@ -343,6 +343,8 @@ class FirebaseService {
         'isRead': false,
       });
       await batch.commit();
+      logAdminAction('broadcast_sent',
+          details: {'title': title, 'target': target});
       return true;
     } catch (_) {
       return false;
@@ -371,6 +373,8 @@ class FirebaseService {
         'updatedAt': FieldValue.serverTimestamp(),
         'updatedBy': _uid,
       });
+      logAdminAction('kredx_status_changed',
+          details: {'appId': appId, 'status': status.name});
     } catch (_) {}
   }
 
@@ -502,6 +506,8 @@ class FirebaseService {
       'adminNote': adminNote,
       'resolvedAt': FieldValue.serverTimestamp(),
     });
+    logAdminAction(approve ? 'complaint_approved' : 'complaint_rejected',
+        details: {'complaintId': complaintId, 'note': adminNote});
     // If approved and it's a driver complaint, apply points
     if (approve && driverUid != null && driverId != null) {
       final doc =
@@ -653,8 +659,40 @@ class FirebaseService {
         'resolvedAt': FieldValue.serverTimestamp(),
         'resolvedBy': _uid,
       });
+      logAdminAction('complaint_resolved',
+          details: {'complaintId': complaintId});
     } catch (e) {
       debugPrint('resolveComplaintByAdmin error: $e');
+    }
+  }
+
+  // ── ADMIN: ACCOUNT CHECK + AUDIT LOG ─────────────────────────
+  // An account is an admin only if /admins/{uid} exists (managed in the
+  // Firebase console). The in-app PIN alone is no longer enough.
+  static Future<bool> isAdminAccount() async {
+    if (!_ready || currentUser == null) return false;
+    try {
+      final doc = await _db.collection('admins').doc(_uid).get();
+      return doc.exists;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // Records every admin action (who, what, when) in /auditLog.
+  static Future<void> logAdminAction(String action,
+      {Map<String, dynamic> details = const {}}) async {
+    if (!_ready || currentUser == null) return;
+    try {
+      await _db.collection('auditLog').add({
+        'action': action,
+        'details': details,
+        'byUid': _uid,
+        'byPhone': currentUser?.phoneNumber ?? '',
+        'at': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      debugPrint('logAdminAction error: $e');
     }
   }
 
@@ -683,6 +721,8 @@ class FirebaseService {
         'subscription': {'tier': tier.index},
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
+      logAdminAction('set_user_tier',
+          details: {'targetUid': targetUid, 'tier': tier.index});
     } catch (_) {}
   }
 
@@ -698,6 +738,11 @@ class FirebaseService {
           'updatedAt': FieldValue.serverTimestamp(),
         }
       }, SetOptions(merge: true));
+      logAdminAction('set_user_tier', details: {
+        'targetUid': targetUid,
+        'tier': tierIndex,
+        'expiry': expiryDate,
+      });
     } catch (e) {
       debugPrint('adminSetUserTier error: $e');
     }
