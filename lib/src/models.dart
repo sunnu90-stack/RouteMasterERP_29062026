@@ -1267,6 +1267,11 @@ class DriverTx {
 
 class Driver {
   // DPDP / Aadhaar rules: never store the full Aadhaar number — last 4 only.
+  static String lastTenDigits(String raw) {
+    final d = raw.replaceAll(RegExp(r'\D'), '');
+    return d.length <= 10 ? d : d.substring(d.length - 10);
+  }
+
   static String aadhaarLast4(String raw) {
     final d = raw.replaceAll(RegExp(r'\D'), '');
     return d.length <= 4 ? d : d.substring(d.length - 4);
@@ -1330,6 +1335,7 @@ class Driver {
         'name': name,
         'phone': phone,
         'balance': balance,
+        'phone10': Driver.lastTenDigits(phone),
         'aadharNum': Driver.aadhaarLast4(aadharNum),
         'dlNum': dlNum,
         'selfieDocPath': selfieDocPath,
