@@ -58,7 +58,14 @@ class AppConfig {
   // Must equal the number after "+" in pubspec.yaml (5.0.1+6 → 6).
   static const int buildNumber = 6;
   // ── OWNER PHONES — demo data shows for these numbers, others start clean ──
-  static const List<String> ownerPhones = ['9723627621', '7490027621'];
+  // Set in keys.json: "OWNER_PHONES": "9xxxxxxxxx,7xxxxxxxxx" (never on GitHub).
+  static const String _ownerPhonesRaw =
+      String.fromEnvironment('OWNER_PHONES', defaultValue: '');
+  static List<String> get ownerPhones => _ownerPhonesRaw
+      .split(',')
+      .map((p) => p.trim())
+      .where((p) => p.isNotEmpty)
+      .toList();
   static bool get isOwnerDevice {
     final user = FirebaseService.currentUser;
     if (user == null) return false;
