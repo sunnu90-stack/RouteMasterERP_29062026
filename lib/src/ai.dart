@@ -133,6 +133,30 @@ class AiCopilotMessage {
 // schema:
 //   ai_usage/{uid} → { month: "2026-09", tokensUsed: 1234 }
 // ══════════════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════════════
+// AI requests go through the NavGati server (Cloud Function "aiProxy")
+// when AppConfig.aiProxyUrl is set, so provider keys never ship in the app.
+// The server checks the user is signed in, adds the key and forwards the
+// request. Without a proxy URL it calls the provider directly (old way).
+// ══════════════════════════════════════════════════════════════════
+Future<http.Response> aiHttpPost(Uri url,
+    {Map<String, String>? headers, Object? body}) async {
+  final proxy = AppConfig.aiProxyUrl.trim();
+  if (proxy.isEmpty) return http.post(url, headers: headers, body: body);
+  final token = await FirebaseService.currentUser?.getIdToken() ?? '';
+  return http.post(
+    Uri.parse(proxy),
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer $token',
+    },
+    body: jsonEncode({
+      'url': url.toString(),
+      'body': body is String ? body : jsonEncode(body),
+    }),
+  );
+}
+
 class AiUsageGuard {
   static const String _collection = 'ai_usage';
 
@@ -995,6 +1019,7 @@ class AiEngine {
     int? estimatedTokenCost,
   }) async {
     bool hasKey(String value) {
+      if (AppConfig.aiProxyUrl.trim().isNotEmpty) return true;
       final key = value.trim();
       return key.isNotEmpty && !key.startsWith('PASTE_');
     }
@@ -1182,8 +1207,7 @@ $recentTrips
         for (final modelUrl in geminiModels) {
           final modelName = modelUrl.split('/').last.split(':').first;
           try {
-            response = await http
-                .post(
+            response = await aiHttpPost(
                   Uri.parse(modelUrl),
                   headers: {
                     'Content-Type': 'application/json',
@@ -1252,8 +1276,7 @@ $recentTrips
         // ── Fallback A: Groq chat completion ─────────────────────────
         if (hasKey(AppConfig.groqApiKey)) {
           try {
-            response = await http
-                .post(
+            response = await aiHttpPost(
                   Uri.parse('https://api.groq.com/openai/v1/chat/completions'),
                   headers: {
                     'Content-Type': 'application/json',
@@ -1295,8 +1318,7 @@ $recentTrips
             //       "model deprecated" error in the future, just change the
             //       string on the 'model' line below to whatever new name
             //       Sarvam's error message suggests.
-            response = await http
-                .post(
+            response = await aiHttpPost(
                   Uri.parse('https://api.sarvam.ai/v1/chat/completions'),
                   headers: {
                     'Content-Type': 'application/json',
@@ -1335,8 +1357,7 @@ $recentTrips
         // ── Fallback C: OpenRouter auto (picks best model automatically) ──
         if (hasKey(AppConfig.openRouterApiKey)) {
           try {
-            response = await http
-                .post(
+            response = await aiHttpPost(
                   Uri.parse('https://openrouter.ai/api/v1/chat/completions'),
                   headers: {
                     'Content-Type': 'application/json',
@@ -1504,7 +1525,8 @@ $recentTrips
     lastCaptureError = '';
 
     final geminiKey = AppConfig.geminiApiKey.trim();
-    if (geminiKey.isEmpty || geminiKey.startsWith('PASTE_')) {
+    if (AppConfig.aiProxyUrl.trim().isEmpty &&
+        (geminiKey.isEmpty || geminiKey.startsWith('PASTE_'))) {
       lastCaptureError = 'LR and WhatsApp note reading needs a Gemini API key. '
           'Add GEMINI_API_KEY to the repository-root keys.json and rebuild.';
       return null;
@@ -1556,8 +1578,7 @@ Rules:
 
     for (final modelUrl in geminiModels) {
       try {
-        final response = await http
-            .post(
+        final response = await aiHttpPost(
               Uri.parse(modelUrl),
               headers: {
                 'Content-Type': 'application/json',
