@@ -22,7 +22,7 @@ async function updateBroadcastStatus(snapshot, broadcastId, fields) {
 
 exports.sendBroadcastPush = onDocumentCreated({
   document: "broadcasts/{broadcastId}",
-  region: "us-central1",
+  region: "asia-south1",
   retry: true,
   secrets: [broadcastAdminUids],
 }, async (event) => {
