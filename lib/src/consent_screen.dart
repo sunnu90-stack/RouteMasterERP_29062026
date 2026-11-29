@@ -76,40 +76,33 @@ class _ConsentGateState extends State<ConsentGate> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const SizedBox(height: 12),
-              const Text('Your Privacy',
-                  style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
+              Text(t('c_title'),
+                  style: const TextStyle(
+                      fontSize: 26, fontWeight: FontWeight.bold)),
               const SizedBox(height: 8),
-              const Text(
-                'NavGati processes your data to run your transport '
-                'business. Please review and choose what you agree to. '
-                'You can change these later in Settings.',
-                style: TextStyle(fontSize: 14, color: Color(0xFF475569)),
+              Text(
+                t('c_intro'),
+                style: const TextStyle(fontSize: 14, color: Color(0xFF475569)),
               ),
               const SizedBox(height: 20),
               Expanded(
                 child: ListView(
                   children: [
                     _tile(
-                      title: 'Account & business data (required)',
-                      subtitle:
-                          'Your profile, ledgers, drivers and fleet records, '
-                          'stored securely to operate the app.',
+                      title: t('c_core_t'),
+                      subtitle: t('c_core_s'),
                       value: _agreeCore,
                       onChanged: (v) => setState(() => _agreeCore = v),
                     ),
                     _tile(
-                      title: 'Location & routing (optional)',
-                      subtitle:
-                          'Live tracking and automatic route calculation. '
-                          'If enabled, you will be asked once to confirm your '
-                          'current location during setup. Turn off to skip GPS.',
+                      title: t('c_loc_t'),
+                      subtitle: t('c_loc_s'),
                       value: _agreeLocation,
                       onChanged: (v) => setState(() => _agreeLocation = v),
                     ),
                     _tile(
-                      title: 'KYC documents (optional)',
-                      subtitle: 'Store driver ID documents (Aadhaar, licence). '
-                          'These are encrypted before upload.',
+                      title: t('c_kyc_t'),
+                      subtitle: t('c_kyc_s'),
                       value: _agreeDocuments,
                       onChanged: (v) => setState(() => _agreeDocuments = v),
                     ),
@@ -121,22 +114,21 @@ class _ConsentGateState extends State<ConsentGate> {
                             MaterialPageRoute(
                                 builder: (_) =>
                                     const LegalDocScreen.privacy())),
-                        child: const Text('Read Privacy Policy'),
+                        child: Text(t('c_read_pp')),
                       ),
                       TextButton(
                         onPressed: () => Navigator.push(
                             context,
                             MaterialPageRoute(
                                 builder: (_) => const LegalDocScreen.terms())),
-                        child: const Text('Read Terms of Service'),
+                        child: Text(t('c_read_tos')),
                       ),
                     ]),
                     const SizedBox(height: 8),
-                    const Text(
-                      'You have the right to access or delete your data at '
-                      'any time from Settings. Required data is the minimum '
-                      'needed to provide the service.',
-                      style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+                    Text(
+                      t('c_rights'),
+                      style: const TextStyle(
+                          fontSize: 12, color: Color(0xFF94A3B8)),
                     ),
                   ],
                 ),
@@ -157,16 +149,18 @@ class _ConsentGateState extends State<ConsentGate> {
                           width: 20,
                           child: CircularProgressIndicator(
                               strokeWidth: 2, color: Colors.white))
-                      : const Text('Agree & Continue',
-                          style: TextStyle(fontSize: 16, color: Colors.white)),
+                      : Text(t('c_agree'),
+                          style: const TextStyle(
+                              fontSize: 16, color: Colors.white)),
                 ),
               ),
               const SizedBox(height: 6),
               if (!_agreeCore)
-                const Center(
+                Center(
                   child: Text(
-                    'Account & business data consent is required to continue.',
-                    style: TextStyle(fontSize: 12, color: Color(0xFFEF4444)),
+                    t('c_required'),
+                    style:
+                        const TextStyle(fontSize: 12, color: Color(0xFFEF4444)),
                   ),
                 ),
               const SizedBox(height: 6),
