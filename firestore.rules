@@ -1,0 +1,140 @@
+rules_version = '2';
+
+// NavGati / Routemaster — Firestore security rules
+// Every company's data lives under users/{ownerUid}/… and is readable only
+// by that owner, their staff (custom claim ownerUid set by the server) and
+// NavGati admins. Shared marketplace collections stay open to signed-in users.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function claim(k) { return request.auth.token.get(k, ''); }
+    function isAdmin() {
+      return signedIn() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+    function isOwner(ownerUid) { return signedIn() && me() == ownerUid; }
+    function isStaff(ownerUid) {
+      return signedIn() && claim('ownerUid') == ownerUid &&
+        claim('navgatiRole') in ['manager', 'dispatcher', 'accounts', 'viewer'];
+    }
+    function staffCanWrite(ownerUid) {
+      return isStaff(ownerUid) &&
+        claim('navgatiRole') in ['manager', 'dispatcher', 'accounts'];
+    }
+    // True when the signed-in phone number ends with these 10 digits.
+    function phoneIs(p10) {
+      return signedIn() && p10 is string && p10.size() == 10 &&
+        claim('phone_number').matches('.*' + p10 + '$');
+    }
+
+    // ── A company's own data ─────────────────────────────────────
+    match /users/{ownerUid} {
+      allow read: if isOwner(ownerUid) || isStaff(ownerUid) || isAdmin();
+      allow write: if isOwner(ownerUid) || isAdmin();
+
+      match /{coll}/{docId=**} {
+        allow read: if isOwner(ownerUid) || isStaff(ownerUid) || isAdmin();
+        allow write: if isOwner(ownerUid) || staffCanWrite(ownerUid) || isAdmin();
+      }
+
+      // Drivers see and update only their own record (documents upload).
+      match /drivers/{driverId} {
+        allow read: if phoneIs(resource.data.get('phone10', ''));
+        allow update: if phoneIs(resource.data.get('phone10', '')) &&
+          request.resource.data.get('phone10', '') == resource.data.get('phone10', '');
+      }
+
+      // Other users may leave a notification (e.g. "your load was booked").
+      match /notifications/{noteId} {
+        allow create: if signedIn();
+      }
+    }
+
+    // ── Admin & config ───────────────────────────────────────────
+    match /admins/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow write: if false;
+    }
+    match /appConfig/{docId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+    match /broadcasts/{id} {
+      allow read: if signedIn();
+      allow create: if isAdmin();
+      allow update, delete: if false; // status written by the server
+    }
+    match /adminNotifications/{id} {
+      allow read, write: if isAdmin();
+    }
+    match /auditLog/{id} {
+      allow create: if signedIn();
+      allow read: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    // ── Driver lookup & reputation (shared) ──────────────────────
+    match /publicDrivers/{id} {
+      allow read: if signedIn();
+      allow create, update: if signedIn() &&
+        request.resource.data.get('fleetOwnerUid', '') == me();
+      allow delete: if signedIn() &&
+        resource.data.get('fleetOwnerUid', '') == me();
+    }
+    match /driverReputation/{id} {
+      allow read, write: if signedIn();
+    }
+
+    // ── Live location shared from a driver's phone ───────────────
+    match /live_locations/{tripId} {
+      allow read: if signedIn() && (resource == null ||
+        resource.data.get('ownerUid', '') == me() ||
+        resource.data.get('sharerUid', '') == me() ||
+        isStaff(resource.data.get('ownerUid', '')) || isAdmin());
+      allow create, update: if signedIn() &&
+        request.resource.data.get('sharerUid', '') == me();
+      allow delete: if signedIn() &&
+        resource.data.get('sharerUid', '') == me();
+    }
+
+    // ── Marketplace & business network (shared) ──────────────────
+    match /marketLoads/{id} {
+      allow read, create, update: if signedIn();
+      allow delete: if signedIn() &&
+        (resource.data.get('postedBy', '') == me() || isAdmin());
+    }
+    match /loadEvents/{id} { allow read, write: if signedIn(); }
+    match /vehicleStatus/{id} { allow read, write: if signedIn(); }
+    match /publicConsignors/{id} { allow read, write: if signedIn(); }
+    match /partyTrust/{id} {
+      allow read: if signedIn();
+      allow write: if signedIn() && id.matches(request.auth.uid + '_.*');
+    }
+    match /complaints/{id} {
+      allow read, create: if signedIn();
+      allow update, delete: if isAdmin();
+    }
+    match /kredxApplications/{id} {
+      allow read: if isAdmin() ||
+        (signedIn() && resource.data.get('uid', '') == me());
+      allow create: if signedIn() && request.resource.data.get('uid', '') == me();
+      allow update: if isAdmin() ||
+        (signedIn() && resource.data.get('uid', '') == me());
+      allow delete: if isAdmin();
+    }
+
+    // ── AI usage ─────────────────────────────────────────────────
+    match /ai_usage/{uid} {
+      allow read, write: if isOwner(uid);
+    }
+    match /aiUsage/{id} { allow read, write: if false; } // server only
+
+    // ── Server-only (written by Cloud Functions) ─────────────────
+    match /trackerIndex/{imei} { allow read, write: if false; }
+    match /staffInvites/{phone} { allow read, write: if false; }
+
+    // Everything else is closed.
+  }
+}

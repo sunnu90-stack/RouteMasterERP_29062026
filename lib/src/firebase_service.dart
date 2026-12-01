@@ -121,17 +121,57 @@ class FirebaseService {
     _dataOwnerUidOverride = cleaned.isEmpty ? null : cleaned;
   }
 
+  // ── CLOUD SYNC HELPERS ─────────────────────────────────────────
+  // Remembers what was last written for each document, so a save only
+  // sends records that actually changed, in batches of at most 400
+  // (Firestore rejects a batch over 500 writes).
+  static final Map<String, String> _lastSynced = {};
+
+  /// Last cloud-sync problem, or null when the latest save worked.
+  /// Screens can listen to this to warn the user.
+  static final ValueNotifier<String?> syncError = ValueNotifier<String?>(null);
+
+  static Future<void> _syncCollection(String path,
+      Iterable<MapEntry<String, Map<String, dynamic>>> docs) async {
+    final col = _db.collection(path);
+    final pending = <MapEntry<String, Map<String, dynamic>>>[];
+    final fingerprints = <String, String>{};
+    for (final d in docs) {
+      if (d.key.isEmpty) continue;
+      final key = '$path/${d.key}';
+      final fp = jsonEncode(d.value);
+      if (_lastSynced[key] == fp) continue; // unchanged since last save
+      pending.add(d);
+      fingerprints[key] = fp;
+    }
+    for (var i = 0; i < pending.length; i += 400) {
+      final chunk = pending.sublist(i, math.min(i + 400, pending.length));
+      final batch = _db.batch();
+      for (final d in chunk) {
+        batch.set(col.doc(d.key), d.value);
+      }
+      await batch.commit();
+      for (final d in chunk) {
+        final key = '$path/${d.key}';
+        _lastSynced[key] = fingerprints[key]!;
+      }
+    }
+  }
+
+  static void _reportSyncError(String what, Object e) {
+    debugPrint('$what error: $e');
+    syncError.value = '$what could not be saved to the cloud. '
+        'Your data is safe on this phone and will retry on the next save.';
+  }
+
   static Future<void> saveLedgers(List<TripLedger> ledgers) async {
     if (!_ready || currentUser == null) return;
     try {
-      final batch = _db.batch();
-      final col = _db.collection('users/$dataOwnerUid/ledgers');
-      for (final l in ledgers) {
-        batch.set(col.doc(l.id), l.toJson());
-      }
-      await batch.commit();
+      await _syncCollection('users/$dataOwnerUid/ledgers',
+          ledgers.map((l) => MapEntry(l.id, l.toJson())));
+      syncError.value = null;
     } catch (e) {
-      debugPrint('saveLedgers error: $e');
+      _reportSyncError('Trips', e);
     }
   }
 
@@ -151,13 +191,38 @@ class FirebaseService {
   static Future<void> saveDrivers(List<Driver> drivers) async {
     if (!_ready || currentUser == null) return;
     try {
-      final batch = _db.batch();
-      final col = _db.collection('users/$dataOwnerUid/drivers');
-      for (final d in drivers) {
-        batch.set(col.doc(d.id), d.toJson());
+      await _syncCollection('users/$dataOwnerUid/drivers',
+          drivers.map((d) => MapEntry(d.id, d.toJson())));
+    } catch (e) {
+      _reportSyncError('Drivers', e);
+    }
+  }
+
+  /// Phone-number lookup entries that let a driver find their fleet at
+  /// login. Only entries whose name or owner changed are rewritten.
+  static Future<void> syncPublicDriverLinks(List<Driver> drivers) async {
+    if (!_ready || currentUser == null) return;
+    final uid = currentUser!.uid;
+    for (final d in drivers) {
+      if (d.phone.isEmpty) continue;
+      final digits = d.phone.replaceAll(RegExp(r'\D'), '');
+      final lastTen =
+          digits.length <= 10 ? digits : digits.substring(digits.length - 10);
+      if (lastTen.isEmpty) continue;
+      final key = 'publicDrivers/$lastTen';
+      final fp = '${d.name}|$uid';
+      if (_lastSynced[key] == fp) continue;
+      try {
+        await _db.collection('publicDrivers').doc(lastTen).set({
+          'name': d.name,
+          'fleetOwnerUid': uid,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+        _lastSynced[key] = fp;
+      } catch (e) {
+        _reportSyncError('Driver login links', e);
       }
-      await batch.commit();
-    } catch (_) {}
+    }
   }
 
   // ── DELETE A DRIVER (retention / DPDP: remove data no longer needed) ──
@@ -208,13 +273,11 @@ class FirebaseService {
   static Future<void> saveFleet(List<Asset> fleet) async {
     if (!_ready || currentUser == null) return;
     try {
-      final batch = _db.batch();
-      final col = _db.collection('users/$dataOwnerUid/fleet');
-      for (final a in fleet) {
-        batch.set(col.doc(a.id), a.toJson());
-      }
-      await batch.commit();
-    } catch (_) {}
+      await _syncCollection('users/$dataOwnerUid/fleet',
+          fleet.map((a) => MapEntry(a.id, a.toJson())));
+    } catch (e) {
+      _reportSyncError('Vehicles', e);
+    }
   }
 
   // ── PROFILE SYNC ──────────────────────────────────────────────

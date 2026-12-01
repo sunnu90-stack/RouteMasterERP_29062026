@@ -88,6 +88,7 @@ class _MainShellState extends ConsumerState<MainShell>
   @override
   void initState() {
     super.initState();
+    FirebaseService.syncError.addListener(_onSyncError);
     _load();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _watchSyncState();
@@ -604,7 +605,25 @@ class _MainShellState extends ConsumerState<MainShell>
     _fleetSub?.cancel();
     _broadcastSub?.cancel();
     _syncSub?.cancel();
+    FirebaseService.syncError.removeListener(_onSyncError);
     super.dispose();
+  }
+
+  // Shows a warning when a cloud save fails, instead of failing silently.
+  String? _lastShownSyncError;
+  void _onSyncError() {
+    final msg = FirebaseService.syncError.value;
+    if (msg == null) {
+      _lastShownSyncError = null;
+      return;
+    }
+    if (!mounted || msg == _lastShownSyncError) return;
+    _lastShownSyncError = msg;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      backgroundColor: Colors.orange.shade800,
+      behavior: SnackBarBehavior.floating,
+      content: Text(msg),
+    ));
   }
 
   List<Driver> _demoDrivers() => [
@@ -1575,28 +1594,8 @@ class _MainShellState extends ConsumerState<MainShell>
       FirebaseService.saveLedgers(ledgers).ignore();
       FirebaseService.saveFleet(fleet).ignore();
       FirebaseService.saveDrivers(drivers).ignore();
-      // Write drivers to publicDrivers for phone-based lookup
-      try {
-        final uid = FirebaseService.currentUser?.uid ?? '';
-        if (uid.isNotEmpty) {
-          for (final d in drivers) {
-            if (d.phone.isNotEmpty) {
-              final cleanPhone = d.phone.replaceAll(RegExp(r'\D'), '');
-              final lastTen = cleanPhone.length >= 10
-                  ? cleanPhone.substring(cleanPhone.length - 10)
-                  : cleanPhone;
-              FirebaseFirestore.instance
-                  .collection('publicDrivers')
-                  .doc(lastTen)
-                  .set({
-                'name': d.name,
-                'fleetOwnerUid': uid,
-                'updatedAt': FieldValue.serverTimestamp(),
-              }).ignore();
-            }
-          }
-        }
-      } catch (_) {}
+      // Driver login links (phone lookup) — only changed ones are written.
+      FirebaseService.syncPublicDriverLinks(drivers).ignore();
       for (final k in kredxApps) {
         FirebaseService.saveKredXApp(k).ignore();
       }

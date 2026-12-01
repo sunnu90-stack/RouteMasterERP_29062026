@@ -1379,69 +1379,8 @@ $recentTrips
           }
         }
 
-        // ── Fallback D: Pollinations.ai — no key needed ────────────
-        if (response.statusCode != 200) {
-          try {
-            // Build messages list
-            final pollinationsMsgs = <Map<String, String>>[];
-            if (geminiMessages.isNotEmpty) {
-              pollinationsMsgs.add({
-                'role': 'system',
-                'content': geminiMessages[0]['parts']?[0]?['text'] ??
-                    'You are a fleet management AI assistant.'
-              });
-            }
-            for (var i = 1; i < geminiMessages.length; i++) {
-              final m = geminiMessages[i];
-              final role = m['role'] == 'model' ? 'assistant' : 'user';
-              final txt = m['parts']?[0]?['text'] ?? '';
-              if (txt.isNotEmpty)
-                pollinationsMsgs.add({'role': role, 'content': txt});
-            }
-            // Try Pollinations OpenAI-compatible endpoint (no key required)
-            final pResp = await http
-                .post(
-                  Uri.parse('https://text.pollinations.ai/openai'),
-                  headers: {
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json'
-                  },
-                  body: jsonEncode({
-                    'model': 'openai-large',
-                    'messages': pollinationsMsgs,
-                    'max_tokens': 600,
-                    'private': true,
-                  }),
-                )
-                .timeout(const Duration(seconds: 30));
-            response = pResp;
-            debugPrint('Pollinations → ${pResp.statusCode}');
-            if (pResp.statusCode == 200 && pResp.body.isNotEmpty) {
-              final t = _extractOpenAiText(pResp.body);
-              if (t != null) {
-                providerResults.add('Pollinations: OK');
-                updateDiagnostics('Live AI response from Pollinations.');
-                return t;
-              }
-              // Pollinations sometimes returns plain text, not JSON
-              final raw = pResp.body.trim();
-              if (raw.isNotEmpty && raw.length > 10 && !raw.startsWith('{')) {
-                providerResults.add('Pollinations: plain-text response');
-                updateDiagnostics('Live AI response from Pollinations.');
-                return raw;
-              }
-              providerResults.add('Pollinations: HTTP 200 without usable text');
-              response = http.Response(pResp.body, 502);
-            } else {
-              providerResults.add('Pollinations: HTTP ${pResp.statusCode}');
-            }
-          } on TimeoutException {
-            providerResults.add('Pollinations: timeout');
-          } catch (e) {
-            providerResults
-                .add('Pollinations: request error (${e.runtimeType})');
-          }
-        }
+        // (Pollinations fallback removed: it sent fleet and financial data
+        //  to an unauthenticated third-party service — not DPDP-safe.)
       }
 
       if (response.statusCode == 200) {
