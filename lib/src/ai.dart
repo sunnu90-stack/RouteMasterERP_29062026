@@ -121,6 +121,30 @@ class AiCopilotMessage {
 }
 
 // ══════════════════════════════════════════════════════════════════
+// AI requests go through the NavGati server (Cloud Function "aiProxy")
+// when AppConfig.aiProxyUrl is set, so provider keys never ship in the app.
+// The server checks the user is signed in, adds the key and forwards the
+// request. Without a proxy URL it calls the provider directly (old way).
+// ══════════════════════════════════════════════════════════════════
+Future<http.Response> aiHttpPost(Uri url,
+    {Map<String, String>? headers, Object? body}) async {
+  final proxy = AppConfig.aiProxyUrl.trim();
+  if (proxy.isEmpty) return http.post(url, headers: headers, body: body);
+  final token = await FirebaseService.currentUser?.getIdToken() ?? '';
+  return http.post(
+    Uri.parse(proxy),
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer $token',
+    },
+    body: jsonEncode({
+      'url': url.toString(),
+      'body': body is String ? body : jsonEncode(body),
+    }),
+  );
+}
+
+// ══════════════════════════════════════════════════════════════════
 // AI USAGE GUARD — enforces the per-plan monthly token cap defined in
 // AiUsageLimits (config.dart) before any AI provider is called.
 // ══════════════════════════════════════════════════════════════════
@@ -995,6 +1019,7 @@ class AiEngine {
     int? estimatedTokenCost,
   }) async {
     bool hasKey(String value) {
+      if (AppConfig.aiProxyUrl.trim().isNotEmpty) return true;
       final key = value.trim();
       return key.isNotEmpty && !key.startsWith('PASTE_');
     }
@@ -1182,22 +1207,17 @@ $recentTrips
         for (final modelUrl in geminiModels) {
           final modelName = modelUrl.split('/').last.split(':').first;
           try {
-            response = await http
-                .post(
-                  Uri.parse(modelUrl),
-                  headers: {
-                    'Content-Type': 'application/json',
-                    'x-goog-api-key': AppConfig.geminiApiKey.trim(),
-                  },
-                  body: jsonEncode({
-                    'contents': geminiMessages,
-                    'generationConfig': {
-                      'maxOutputTokens': 800,
-                      'temperature': 0.4
-                    }
-                  }),
-                )
-                .timeout(const Duration(seconds: 20));
+            response = await aiHttpPost(
+              Uri.parse(modelUrl),
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': AppConfig.geminiApiKey.trim(),
+              },
+              body: jsonEncode({
+                'contents': geminiMessages,
+                'generationConfig': {'maxOutputTokens': 800, 'temperature': 0.4}
+              }),
+            ).timeout(const Duration(seconds: 20));
             debugPrint('Gemini ($modelName) → ${response.statusCode}');
             if (response.statusCode == 200) {
               final text = _extractGeminiText(response.body);
@@ -1252,20 +1272,18 @@ $recentTrips
         // ── Fallback A: Groq chat completion ─────────────────────────
         if (hasKey(AppConfig.groqApiKey)) {
           try {
-            response = await http
-                .post(
-                  Uri.parse('https://api.groq.com/openai/v1/chat/completions'),
-                  headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': 'Bearer ${AppConfig.groqApiKey.trim()}',
-                  },
-                  body: jsonEncode({
-                    'model': 'openai/gpt-oss-20b',
-                    'messages': oaiMessages,
-                    'max_completion_tokens': 800,
-                  }),
-                )
-                .timeout(const Duration(seconds: 20));
+            response = await aiHttpPost(
+              Uri.parse('https://api.groq.com/openai/v1/chat/completions'),
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer ${AppConfig.groqApiKey.trim()}',
+              },
+              body: jsonEncode({
+                'model': 'openai/gpt-oss-20b',
+                'messages': oaiMessages,
+                'max_completion_tokens': 800,
+              }),
+            ).timeout(const Duration(seconds: 20));
             debugPrint('Groq → ${response.statusCode}');
             if (response.statusCode == 200) {
               final t = _extractOpenAiText(response.body);
@@ -1295,23 +1313,21 @@ $recentTrips
             //       "model deprecated" error in the future, just change the
             //       string on the 'model' line below to whatever new name
             //       Sarvam's error message suggests.
-            response = await http
-                .post(
-                  Uri.parse('https://api.sarvam.ai/v1/chat/completions'),
-                  headers: {
-                    'Content-Type': 'application/json',
-                    'api-subscription-key': AppConfig.sarvamApiKey.trim(),
-                    'Authorization': 'Bearer ${AppConfig.sarvamApiKey.trim()}',
-                  },
-                  body: jsonEncode({
-                    'model': 'sarvam-105b',
-                    'messages': oaiMessages,
-                    'max_tokens': 500,
-                    'temperature': 0.3,
-                    'stop': ['પણ પણ', 'par par', 'but but', '\n\n\n'],
-                  }),
-                )
-                .timeout(const Duration(seconds: 25));
+            response = await aiHttpPost(
+              Uri.parse('https://api.sarvam.ai/v1/chat/completions'),
+              headers: {
+                'Content-Type': 'application/json',
+                'api-subscription-key': AppConfig.sarvamApiKey.trim(),
+                'Authorization': 'Bearer ${AppConfig.sarvamApiKey.trim()}',
+              },
+              body: jsonEncode({
+                'model': 'sarvam-105b',
+                'messages': oaiMessages,
+                'max_tokens': 500,
+                'temperature': 0.3,
+                'stop': ['પણ પણ', 'par par', 'but but', '\n\n\n'],
+              }),
+            ).timeout(const Duration(seconds: 25));
             debugPrint('Sarvam AI → ${response.statusCode}');
             if (response.statusCode == 200) {
               final t = _extractOpenAiText(response.body);
@@ -1335,27 +1351,23 @@ $recentTrips
         // ── Fallback C: OpenRouter auto (picks best model automatically) ──
         if (hasKey(AppConfig.openRouterApiKey)) {
           try {
-            response = await http
-                .post(
-                  Uri.parse('https://openrouter.ai/api/v1/chat/completions'),
-                  headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization':
-                        'Bearer ${AppConfig.openRouterApiKey.trim()}',
-                    'HTTP-Referer': 'https://routemaster.app',
-                    'X-Title': 'RouteMaster ERP',
-                  },
-                  body: jsonEncode({
-                    'model':
-                        'openrouter/auto', // auto-selects best model for each request
-                    'messages': oaiMessages,
-                    'max_tokens': 800,
-                    'temperature': 0.4,
-                    'route':
-                        'fallback', // fallback to next best if auto pick fails
-                  }),
-                )
-                .timeout(const Duration(seconds: 25));
+            response = await aiHttpPost(
+              Uri.parse('https://openrouter.ai/api/v1/chat/completions'),
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer ${AppConfig.openRouterApiKey.trim()}',
+                'HTTP-Referer': 'https://routemaster.app',
+                'X-Title': 'RouteMaster ERP',
+              },
+              body: jsonEncode({
+                'model':
+                    'openrouter/auto', // auto-selects best model for each request
+                'messages': oaiMessages,
+                'max_tokens': 800,
+                'temperature': 0.4,
+                'route': 'fallback', // fallback to next best if auto pick fails
+              }),
+            ).timeout(const Duration(seconds: 25));
             debugPrint('OpenRouter auto → ${response.statusCode}');
             if (response.statusCode == 200) {
               final data = _tryJsonMap(response.body);
@@ -1443,7 +1455,8 @@ $recentTrips
     lastCaptureError = '';
 
     final geminiKey = AppConfig.geminiApiKey.trim();
-    if (geminiKey.isEmpty || geminiKey.startsWith('PASTE_')) {
+    if (AppConfig.aiProxyUrl.trim().isEmpty &&
+        (geminiKey.isEmpty || geminiKey.startsWith('PASTE_'))) {
       lastCaptureError = 'LR and WhatsApp note reading needs a Gemini API key. '
           'Add GEMINI_API_KEY to the repository-root keys.json and rebuild.';
       return null;
@@ -1495,35 +1508,33 @@ Rules:
 
     for (final modelUrl in geminiModels) {
       try {
-        final response = await http
-            .post(
-              Uri.parse(modelUrl),
-              headers: {
-                'Content-Type': 'application/json',
-                'x-goog-api-key': geminiKey,
-              },
-              body: jsonEncode({
-                'contents': [
+        final response = await aiHttpPost(
+          Uri.parse(modelUrl),
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': geminiKey,
+          },
+          body: jsonEncode({
+            'contents': [
+              {
+                'role': 'user',
+                'parts': [
+                  {'text': prompt},
                   {
-                    'role': 'user',
-                    'parts': [
-                      {'text': prompt},
-                      {
-                        'inline_data': {
-                          'mime_type': mimeType,
-                          'data': base64Data,
-                        }
-                      },
-                    ],
-                  }
+                    'inline_data': {
+                      'mime_type': mimeType,
+                      'data': base64Data,
+                    }
+                  },
                 ],
-                'generationConfig': {
-                  'maxOutputTokens': 500,
-                  'temperature': 0.2,
-                },
-              }),
-            )
-            .timeout(const Duration(seconds: 45));
+              }
+            ],
+            'generationConfig': {
+              'maxOutputTokens': 500,
+              'temperature': 0.2,
+            },
+          }),
+        ).timeout(const Duration(seconds: 45));
         debugPrint('extractTripFromFile ($modelUrl) -> ${response.statusCode}');
         lastStatus = response.statusCode;
         if (response.body.isNotEmpty) {

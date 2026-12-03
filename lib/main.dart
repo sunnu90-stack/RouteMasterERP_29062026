@@ -59,4 +59,5 @@ part 'src/main_shell.dart';
 part 'src/search_fields.dart';
 part 'src/feature_screens.dart';
 part 'src/painters.dart';
+part 'src/navgati_ops.dart';
 part '_old_files/green_impact_screen.dart';

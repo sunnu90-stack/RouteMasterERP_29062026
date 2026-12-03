@@ -427,10 +427,17 @@ class _MainShellState extends ConsumerState<MainShell>
       SharedPreferences.getInstance().then((p) {
         final foUid = p.getString('rm_fleet_owner_uid') ?? '';
         if (foUid.isEmpty) return;
+       final authDigits =
+            (FirebaseService.currentUser?.phoneNumber ?? userProfile.phone)
+                .replaceAll(RegExp(r'\D'), '');
+        final myTen = authDigits.length >= 10
+            ? authDigits.substring(authDigits.length - 10)
+            : authDigits;
         _driverSub = FirebaseFirestore.instance
             .collection('users')
             .doc(foUid)
             .collection('drivers')
+            .where('phone10', isEqualTo: myTen)
             .snapshots()
             .map((s) => s.docs.map((d) => Driver.fromJson(d.data())).toList())
             .listen((remote) {

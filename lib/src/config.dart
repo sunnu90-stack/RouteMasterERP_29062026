@@ -33,6 +33,14 @@ class AppConfig {
       String.fromEnvironment('SARVAM_API_KEY', defaultValue: '');
   static const String openRouterApiKey =
       String.fromEnvironment('OPENROUTER_API_KEY', defaultValue: '');
+  // NavGati AI server (Cloud Function "aiProxy"). When set, AI provider keys
+  // live only on the server and can be removed from keys.json.
+  static const String aiProxyUrl =
+      String.fromEnvironment('AI_PROXY_URL', defaultValue: '');
+  // NavGati operations server (Cloud Function "fleetApi"): trackers,
+  // trip history, reports and staff logins.
+  static const String fleetApiUrl =
+      String.fromEnvironment('FLEET_API_URL', defaultValue: '');
   // ══════════════════════════════════════════════════════════
   // ── LOCAL on-device AI (no internet needed) ──────────────────
   // Download the Gemma 2B GGUF model (~1.5 GB) from:
@@ -58,7 +66,14 @@ class AppConfig {
   // Must equal the number after "+" in pubspec.yaml (5.0.1+6 → 6).
   static const int buildNumber = 6;
   // ── OWNER PHONES — demo data shows for these numbers, others start clean ──
-  static const List<String> ownerPhones = ['9723627621', '7490027621'];
+  // Set in keys.json: "OWNER_PHONES": "9xxxxxxxxx,7xxxxxxxxx" (never on GitHub).
+  static const String _ownerPhonesRaw =
+      String.fromEnvironment('OWNER_PHONES', defaultValue: '');
+  static List<String> get ownerPhones => _ownerPhonesRaw
+      .split(',')
+      .map((p) => p.trim())
+      .where((p) => p.isNotEmpty)
+      .toList();
   static bool get isOwnerDevice {
     final user = FirebaseService.currentUser;
     if (user == null) return false;
@@ -74,13 +89,10 @@ class AppConfig {
     'en': 'English',
     'hi': 'हिंदी (Hindi)',
     'gu': 'ગુજરાતી (Gujarati)',
-    'pa': 'ਪੰਜਾਬੀ (Punjabi)',
     'mr': 'मराठी (Marathi)',
+    'pa': 'ਪੰਜਾਬੀ (Punjabi)',
     'ta': 'தமிழ் (Tamil)',
     'te': 'తెలుగు (Telugu)',
-    'kn': 'ಕನ್ನಡ (Kannada)',
-    'ra': 'राजस्थानी (Rajasthani)',
-    'bh': 'भोजपुरी (Bhojpuri)',
   };
   static bool validatePin(String p) => p == _adminPin;
   static bool get hasGoogleMaps =>
@@ -228,6 +240,7 @@ class AiUsageLimits {
 // TRANSLATION SYSTEM
 // Covers all visible UI strings. Add more keys to extend.
 // ══════════════════════════════════════════════════════════════════
+// TODO(launch): Have native speakers review the Hindi, Gujarati, Marathi, Punjabi, Tamil and Telugu texts below.
 const Map<String, Map<String, String>> _translations = {
   'en': {
     'home': 'Home',
@@ -277,6 +290,25 @@ const Map<String, Map<String, String>> _translations = {
     'routes': 'Routes',
     'tap_collect': 'Tap to collect now',
     'days_due': 'Due in {n} days',
+    // ── Consent screen ──
+    'c_title': 'Your Privacy',
+    'c_intro':
+        'NavGati processes your data to run your transport business. Please review and choose what you agree to. You can change these later in Settings.',
+    'c_core_t': 'Account & business data (required)',
+    'c_core_s':
+        'Your profile, ledgers, drivers and fleet records, stored securely to operate the app.',
+    'c_loc_t': 'Location & routing (optional)',
+    'c_loc_s':
+        'Live tracking and automatic route calculation. If enabled, you will be asked once to confirm your current location during setup. Turn off to skip GPS.',
+    'c_kyc_t': 'KYC documents (optional)',
+    'c_kyc_s':
+        'Store driver ID documents (Aadhaar, licence). These are encrypted before upload.',
+    'c_read_pp': 'Read Privacy Policy',
+    'c_read_tos': 'Read Terms of Service',
+    'c_rights':
+        'You have the right to access or delete your data at any time from Settings. Required data is the minimum needed to provide the service.',
+    'c_agree': 'Agree & Continue',
+    'c_required': 'Account & business data consent is required to continue.',
   },
   'hi': {
     'home': 'होम',
@@ -326,6 +358,25 @@ const Map<String, Map<String, String>> _translations = {
     'routes': 'रूट',
     'tap_collect': 'अभी कलेक्ट करें',
     'days_due': '{n} दिन में देय',
+    // ── Consent screen ──
+    'c_title': 'आपकी गोपनीयता',
+    'c_intro':
+        'NavGati आपका डेटा आपके ट्रांसपोर्ट व्यवसाय को चलाने के लिए उपयोग करता है। कृपया पढ़ें और चुनें कि आप किस बात पर सहमत हैं। आप इसे बाद में सेटिंग्स में बदल सकते हैं।',
+    'c_core_t': 'खाता और व्यवसाय डेटा (ज़रूरी)',
+    'c_core_s':
+        'आपकी प्रोफ़ाइल, खाते, ड्राइवर और वाहन रिकॉर्ड — ऐप चलाने के लिए सुरक्षित रूप से रखे जाते हैं।',
+    'c_loc_t': 'लोकेशन और रूट (वैकल्पिक)',
+    'c_loc_s':
+        'लाइव ट्रैकिंग और अपने-आप रूट की गणना। चालू करने पर सेटअप के दौरान एक बार आपकी मौजूदा लोकेशन पूछी जाएगी। GPS न चाहें तो बंद रखें।',
+    'c_kyc_t': 'KYC दस्तावेज़ (वैकल्पिक)',
+    'c_kyc_s':
+        'ड्राइवर के पहचान दस्तावेज़ (आधार, लाइसेंस) रखें। अपलोड से पहले इन्हें एन्क्रिप्ट किया जाता है।',
+    'c_read_pp': 'गोपनीयता नीति पढ़ें',
+    'c_read_tos': 'सेवा की शर्तें पढ़ें',
+    'c_rights':
+        'आप कभी भी सेटिंग्स से अपना डेटा देख या हटा सकते हैं। ज़रूरी डेटा केवल उतना ही है जितना सेवा देने के लिए आवश्यक है।',
+    'c_agree': 'सहमत हूँ और आगे बढ़ें',
+    'c_required': 'आगे बढ़ने के लिए खाता और व्यवसाय डेटा की सहमति ज़रूरी है।',
   },
   'gu': {
     'home': 'હોમ',
@@ -375,6 +426,25 @@ const Map<String, Map<String, String>> _translations = {
     'routes': 'રૂટ',
     'tap_collect': 'અત્યારે કલેક્ટ કરો',
     'days_due': '{n} દિવસમાં',
+    // ── Consent screen ──
+    'c_title': 'તમારી ગોપનીયતા',
+    'c_intro':
+        'NavGati તમારો ડેટા તમારો ટ્રાન્સપોર્ટ વ્યવસાય ચલાવવા માટે વાપરે છે. કૃપા કરીને વાંચો અને તમે શેના માટે સંમત છો તે પસંદ કરો. તમે પછીથી સેટિંગ્સમાં આ બદલી શકો છો.',
+    'c_core_t': 'ખાતું અને વ્યવસાય ડેટા (જરૂરી)',
+    'c_core_s':
+        'તમારી પ્રોફાઇલ, હિસાબ, ડ્રાઇવર અને વાહન રેકોર્ડ — એપ ચલાવવા માટે સુરક્ષિત રીતે રાખવામાં આવે છે.',
+    'c_loc_t': 'લોકેશન અને રૂટ (વૈકલ્પિક)',
+    'c_loc_s':
+        'લાઇવ ટ્રેકિંગ અને આપોઆપ રૂટની ગણતરી. ચાલુ કરશો તો સેટઅપ દરમિયાન એક વાર તમારું હાલનું લોકેશન પૂછવામાં આવશે. GPS ન જોઈએ તો બંધ રાખો.',
+    'c_kyc_t': 'KYC દસ્તાવેજો (વૈકલ્પિક)',
+    'c_kyc_s':
+        'ડ્રાઇવરના ઓળખ દસ્તાવેજો (આધાર, લાઇસન્સ) રાખો. અપલોડ પહેલાં તેને એન્ક્રિપ્ટ કરવામાં આવે છે.',
+    'c_read_pp': 'ગોપનીયતા નીતિ વાંચો',
+    'c_read_tos': 'સેવાની શરતો વાંચો',
+    'c_rights':
+        'તમે ગમે ત્યારે સેટિંગ્સમાંથી તમારો ડેટા જોઈ કે કાઢી શકો છો. જરૂરી ડેટા ફક્ત સેવા આપવા માટે જેટલો જોઈએ તેટલો જ છે.',
+    'c_agree': 'સંમત છું અને આગળ વધો',
+    'c_required': 'આગળ વધવા માટે ખાતું અને વ્યવસાય ડેટાની સંમતિ જરૂરી છે.',
   },
   'pa': {
     'home': 'ਹੋਮ',
@@ -424,6 +494,25 @@ const Map<String, Map<String, String>> _translations = {
     'routes': 'ਰੂਟ',
     'tap_collect': 'ਹੁਣੇ ਕਲੈਕਟ ਕਰੋ',
     'days_due': '{n} ਦਿਨਾਂ ਵਿੱਚ',
+    // ── Consent screen ──
+    'c_title': 'ਤੁਹਾਡੀ ਨਿੱਜਤਾ',
+    'c_intro':
+        'NavGati ਤੁਹਾਡਾ ਡਾਟਾ ਤੁਹਾਡਾ ਟਰਾਂਸਪੋਰਟ ਕਾਰੋਬਾਰ ਚਲਾਉਣ ਲਈ ਵਰਤਦਾ ਹੈ। ਕਿਰਪਾ ਕਰਕੇ ਪੜ੍ਹੋ ਅਤੇ ਚੁਣੋ ਕਿ ਤੁਸੀਂ ਕਿਸ ਗੱਲ ਨਾਲ ਸਹਿਮਤ ਹੋ। ਤੁਸੀਂ ਇਸਨੂੰ ਬਾਅਦ ਵਿੱਚ ਸੈਟਿੰਗਾਂ ਵਿੱਚ ਬਦਲ ਸਕਦੇ ਹੋ।',
+    'c_core_t': 'ਖਾਤਾ ਅਤੇ ਕਾਰੋਬਾਰੀ ਡਾਟਾ (ਲਾਜ਼ਮੀ)',
+    'c_core_s':
+        'ਤੁਹਾਡੀ ਪ੍ਰੋਫਾਈਲ, ਖਾਤੇ, ਡਰਾਈਵਰ ਅਤੇ ਵਾਹਨ ਰਿਕਾਰਡ — ਐਪ ਚਲਾਉਣ ਲਈ ਸੁਰੱਖਿਅਤ ਰੱਖੇ ਜਾਂਦੇ ਹਨ।',
+    'c_loc_t': 'ਲੋਕੇਸ਼ਨ ਅਤੇ ਰੂਟ (ਵਿਕਲਪਿਕ)',
+    'c_loc_s':
+        'ਲਾਈਵ ਟਰੈਕਿੰਗ ਅਤੇ ਆਪਣੇ-ਆਪ ਰੂਟ ਦੀ ਗਣਨਾ। ਚਾਲੂ ਕਰਨ ਤੇ ਸੈੱਟਅੱਪ ਦੌਰਾਨ ਇੱਕ ਵਾਰ ਤੁਹਾਡੀ ਮੌਜੂਦਾ ਲੋਕੇਸ਼ਨ ਪੁੱਛੀ ਜਾਵੇਗੀ। GPS ਨਾ ਚਾਹੋ ਤਾਂ ਬੰਦ ਰੱਖੋ।',
+    'c_kyc_t': 'KYC ਦਸਤਾਵੇਜ਼ (ਵਿਕਲਪਿਕ)',
+    'c_kyc_s':
+        'ਡਰਾਈਵਰ ਦੇ ਪਛਾਣ ਦਸਤਾਵੇਜ਼ (ਆਧਾਰ, ਲਾਇਸੈਂਸ) ਰੱਖੋ। ਅੱਪਲੋਡ ਤੋਂ ਪਹਿਲਾਂ ਇਹਨਾਂ ਨੂੰ ਐਨਕ੍ਰਿਪਟ ਕੀਤਾ ਜਾਂਦਾ ਹੈ।',
+    'c_read_pp': 'ਨਿੱਜਤਾ ਨੀਤੀ ਪੜ੍ਹੋ',
+    'c_read_tos': 'ਸੇਵਾ ਦੀਆਂ ਸ਼ਰਤਾਂ ਪੜ੍ਹੋ',
+    'c_rights':
+        'ਤੁਸੀਂ ਕਦੇ ਵੀ ਸੈਟਿੰਗਾਂ ਤੋਂ ਆਪਣਾ ਡਾਟਾ ਦੇਖ ਜਾਂ ਮਿਟਾ ਸਕਦੇ ਹੋ। ਲਾਜ਼ਮੀ ਡਾਟਾ ਸਿਰਫ਼ ਓਨਾ ਹੀ ਹੈ ਜਿੰਨਾ ਸੇਵਾ ਦੇਣ ਲਈ ਲੋੜੀਂਦਾ ਹੈ।',
+    'c_agree': 'ਸਹਿਮਤ ਹਾਂ ਅਤੇ ਅੱਗੇ ਵਧੋ',
+    'c_required': 'ਅੱਗੇ ਵਧਣ ਲਈ ਖਾਤਾ ਅਤੇ ਕਾਰੋਬਾਰੀ ਡਾਟਾ ਦੀ ਸਹਿਮਤੀ ਲਾਜ਼ਮੀ ਹੈ।',
   },
   'mr': {
     'home': 'होम',
@@ -473,6 +562,161 @@ const Map<String, Map<String, String>> _translations = {
     'routes': 'मार्ग',
     'tap_collect': 'आत्ता कलेक्ट करा',
     'days_due': '{n} दिवसांत',
+    // ── Consent screen ──
+    'c_title': 'तुमची गोपनीयता',
+    'c_intro':
+        'NavGati तुमचा डेटा तुमचा वाहतूक व्यवसाय चालवण्यासाठी वापरते. कृपया वाचा आणि तुम्ही कशाला संमती देता ते निवडा. तुम्ही हे नंतर सेटिंग्जमध्ये बदलू शकता.',
+    'c_core_t': 'खाते आणि व्यवसाय डेटा (आवश्यक)',
+    'c_core_s':
+        'तुमची प्रोफाइल, हिशोब, चालक आणि वाहन नोंदी — ॲप चालवण्यासाठी सुरक्षितपणे ठेवल्या जातात.',
+    'c_loc_t': 'लोकेशन आणि मार्ग (ऐच्छिक)',
+    'c_loc_s':
+        'थेट ट्रॅकिंग आणि आपोआप मार्गाची गणना. सुरू केल्यास सेटअपदरम्यान एकदा तुमचे सध्याचे लोकेशन विचारले जाईल. GPS नको असल्यास बंद ठेवा.',
+    'c_kyc_t': 'KYC कागदपत्रे (ऐच्छिक)',
+    'c_kyc_s':
+        'चालकाची ओळखपत्रे (आधार, परवाना) ठेवा. अपलोडपूर्वी ती एन्क्रिप्ट केली जातात.',
+    'c_read_pp': 'गोपनीयता धोरण वाचा',
+    'c_read_tos': 'सेवा अटी वाचा',
+    'c_rights':
+        'तुम्ही कधीही सेटिंग्जमधून तुमचा डेटा पाहू किंवा हटवू शकता. आवश्यक डेटा फक्त सेवा देण्यासाठी लागेल तेवढाच आहे.',
+    'c_agree': 'सहमत आहे, पुढे चला',
+    'c_required': 'पुढे जाण्यासाठी खाते आणि व्यवसाय डेटाची संमती आवश्यक आहे.',
+  },
+  'ta': {
+    'home': 'முகப்பு',
+    'find_load': 'லோடு தேடு',
+    'post_load': 'லோடு பதிவு',
+    'ledger': 'கணக்கு',
+    'fleet': 'வாகனங்கள்',
+    'drivers': 'ஓட்டுநர்கள்',
+    'new_trip': 'புதிய பயணம்',
+    'track': 'கண்காணி',
+    'export': 'ஏற்றுமதி',
+    'quick_actions': 'விரைவு செயல்கள்',
+    'in_transit': 'பயணத்தில்',
+    'pending': 'நிலுவை',
+    'overdue': 'தாமதம்',
+    'settled': 'செலுத்தப்பட்டது',
+    'due_soon': 'விரைவில் செலுத்த வேண்டும்',
+    'all': 'அனைத்தும்',
+    'party': 'தரப்பு',
+    'vehicle': 'வாகனம்',
+    'good_morning': 'காலை வணக்கம்',
+    'good_afternoon': 'மதிய வணக்கம்',
+    'good_evening': 'மாலை வணக்கம்',
+    'total_revenue': 'மொத்த வருவாய்',
+    'profit': 'லாபம்',
+    'expenses': 'செலவுகள்',
+    'collect_now': 'இப்போது வசூலி',
+    'all_clear': 'அனைத்தும் சரி ✓',
+    'add_vehicle': 'வாகனம் சேர்',
+    'none_active': 'எதுவும் இல்லை',
+    'view': 'பார் →',
+    'see_all': 'அனைத்தையும் பார் →',
+    'new_entry': 'புதிய பயணம்',
+    'save': 'சேமி',
+    'cancel': 'ரத்து',
+    'freight': 'சரக்கு கட்டணம்',
+    'amount_due': 'செலுத்த வேண்டிய தொகை',
+    'balance_due': 'மீதி தொகை',
+    'dispatch': 'அனுப்பப்பட்டதாக குறி',
+    'booked': 'பதிவு செய்யப்பட்டது',
+    'load_board': 'லோடு பலகை',
+    'post_a_load': 'லோடு பதிவு செய்',
+    'maintenance': 'பராமரிப்பு',
+    'ai_copilot': 'AI உதவியாளர்',
+    'finance': 'நிதி',
+    'reconcile': 'சரிபார்ப்பு',
+    'routes': 'வழிகள்',
+    'tap_collect': 'இப்போது வசூலிக்க தட்டவும்',
+    'days_due': '{n} நாட்களில் செலுத்த வேண்டும்',
+    // ── Consent screen ──
+    'c_title': 'உங்கள் தனியுரிமை',
+    'c_intro':
+        'உங்கள் போக்குவரத்து வணிகத்தை நடத்த NavGati உங்கள் தரவைப் பயன்படுத்துகிறது. படித்து, நீங்கள் எதற்கு ஒப்புக்கொள்கிறீர்கள் என்பதைத் தேர்ந்தெடுக்கவும். பின்னர் அமைப்புகளில் இதை மாற்றலாம்.',
+    'c_core_t': 'கணக்கு மற்றும் வணிகத் தரவு (அவசியம்)',
+    'c_core_s':
+        'உங்கள் சுயவிவரம், கணக்குகள், ஓட்டுநர் மற்றும் வாகனப் பதிவுகள் — செயலியை இயக்க பாதுகாப்பாக சேமிக்கப்படுகின்றன.',
+    'c_loc_t': 'இருப்பிடம் மற்றும் வழி (விருப்பம்)',
+    'c_loc_s':
+        'நேரடி கண்காணிப்பு மற்றும் தானியங்கி வழிக் கணக்கீடு. இயக்கினால், அமைப்பின்போது ஒருமுறை உங்கள் தற்போதைய இருப்பிடம் கேட்கப்படும். GPS வேண்டாமெனில் அணைத்து வைக்கவும்.',
+    'c_kyc_t': 'KYC ஆவணங்கள் (விருப்பம்)',
+    'c_kyc_s':
+        'ஓட்டுநர் அடையாள ஆவணங்களை (ஆதார், உரிமம்) சேமிக்கவும். பதிவேற்றும் முன் அவை குறியாக்கம் செய்யப்படும்.',
+    'c_read_pp': 'தனியுரிமைக் கொள்கையைப் படிக்கவும்',
+    'c_read_tos': 'சேவை விதிமுறைகளைப் படிக்கவும்',
+    'c_rights':
+        'அமைப்புகளில் இருந்து எப்போது வேண்டுமானாலும் உங்கள் தரவைப் பார்க்கலாம் அல்லது நீக்கலாம். சேவைக்குத் தேவையான குறைந்தபட்ச தரவு மட்டுமே அவசியம்.',
+    'c_agree': 'ஒப்புக்கொண்டு தொடரவும்',
+    'c_required': 'தொடர, கணக்கு மற்றும் வணிகத் தரவுக்கான ஒப்புதல் அவசியம்.',
+  },
+  'te': {
+    'home': 'హోమ్',
+    'find_load': 'లోడ్ వెతకండి',
+    'post_load': 'లోడ్ పోస్ట్',
+    'ledger': 'ఖాతా',
+    'fleet': 'వాహనాలు',
+    'drivers': 'డ్రైవర్లు',
+    'new_trip': 'కొత్త ప్రయాణం',
+    'track': 'ట్రాక్',
+    'export': 'ఎగుమతి',
+    'quick_actions': 'త్వరిత చర్యలు',
+    'in_transit': 'ప్రయాణంలో',
+    'pending': 'బాకీ',
+    'overdue': 'గడువు మీరింది',
+    'settled': 'చెల్లించబడింది',
+    'due_soon': 'త్వరలో చెల్లించాలి',
+    'all': 'అన్నీ',
+    'party': 'పార్టీ',
+    'vehicle': 'వాహనం',
+    'good_morning': 'శుభోదయం',
+    'good_afternoon': 'శుభ మధ్యాహ్నం',
+    'good_evening': 'శుభ సాయంత్రం',
+    'total_revenue': 'మొత్తం ఆదాయం',
+    'profit': 'లాభం',
+    'expenses': 'ఖర్చులు',
+    'collect_now': 'ఇప్పుడే వసూలు చేయండి',
+    'all_clear': 'అంతా సరే ✓',
+    'add_vehicle': 'వాహనం జోడించండి',
+    'none_active': 'ఏదీ లేదు',
+    'view': 'చూడండి →',
+    'see_all': 'అన్నీ చూడండి →',
+    'new_entry': 'కొత్త ప్రయాణం',
+    'save': 'సేవ్',
+    'cancel': 'రద్దు',
+    'freight': 'సరుకు కిరాయి',
+    'amount_due': 'చెల్లించాల్సిన మొత్తం',
+    'balance_due': 'మిగిలిన బాకీ',
+    'dispatch': 'పంపినట్లు గుర్తించండి',
+    'booked': 'బుక్ అయింది',
+    'load_board': 'లోడ్ బోర్డు',
+    'post_a_load': 'లోడ్ పోస్ట్ చేయండి',
+    'maintenance': 'నిర్వహణ',
+    'ai_copilot': 'AI సహాయకుడు',
+    'finance': 'ఆర్థికం',
+    'reconcile': 'సరిపోల్చు',
+    'routes': 'మార్గాలు',
+    'tap_collect': 'ఇప్పుడే వసూలు చేయడానికి తట్టండి',
+    'days_due': '{n} రోజుల్లో చెల్లించాలి',
+    // ── Consent screen ──
+    'c_title': 'మీ గోప్యత',
+    'c_intro':
+        'మీ రవాణా వ్యాపారాన్ని నడపడానికి NavGati మీ డేటాను ఉపయోగిస్తుంది. దయచేసి చదివి, మీరు దేనికి అంగీకరిస్తున్నారో ఎంచుకోండి. తర్వాత సెట్టింగ్స్‌లో దీన్ని మార్చవచ్చు.',
+    'c_core_t': 'ఖాతా మరియు వ్యాపార డేటా (తప్పనిసరి)',
+    'c_core_s':
+        'మీ ప్రొఫైల్, ఖాతాలు, డ్రైవర్లు మరియు వాహన రికార్డులు — యాప్ నడపడానికి సురక్షితంగా భద్రపరచబడతాయి.',
+    'c_loc_t': 'లొకేషన్ మరియు మార్గం (ఐచ్ఛికం)',
+    'c_loc_s':
+        'లైవ్ ట్రాకింగ్ మరియు ఆటోమేటిక్ మార్గం లెక్కింపు. ఆన్ చేస్తే, సెటప్ సమయంలో ఒకసారి మీ ప్రస్తుత లొకేషన్ అడుగుతారు. GPS వద్దనుకుంటే ఆఫ్‌లో ఉంచండి.',
+    'c_kyc_t': 'KYC పత్రాలు (ఐచ్ఛికం)',
+    'c_kyc_s':
+        'డ్రైవర్ గుర్తింపు పత్రాలు (ఆధార్, లైసెన్స్) భద్రపరచండి. అప్‌లోడ్‌కు ముందు వాటిని ఎన్‌క్రిప్ట్ చేస్తారు.',
+    'c_read_pp': 'గోప్యతా విధానం చదవండి',
+    'c_read_tos': 'సేవా నిబంధనలు చదవండి',
+    'c_rights':
+        'సెట్టింగ్స్ నుండి ఎప్పుడైనా మీ డేటాను చూడవచ్చు లేదా తొలగించవచ్చు. సేవ అందించడానికి అవసరమైనంత డేటా మాత్రమే తప్పనిసరి.',
+    'c_agree': 'అంగీకరించి కొనసాగండి',
+    'c_required': 'కొనసాగడానికి ఖాతా మరియు వ్యాపార డేటా అంగీకారం తప్పనిసరి.',
   },
 };
 

@@ -3429,10 +3429,15 @@ class _DriverTrackingModeState extends State<DriverTrackingMode> {
   }
 
   Future<void> _publishLocation(Position position) async {
+    final myUid = FirebaseService.currentUser?.uid ?? '';
+    final prefs = await SharedPreferences.getInstance();
+    final fleetOwnerUid = prefs.getString('rm_fleet_owner_uid') ?? '';
     await FirebaseFirestore.instance
         .collection('live_locations')
         .doc(widget.tripId)
         .set({
+      'sharerUid': myUid,
+      'ownerUid': fleetOwnerUid.isNotEmpty ? fleetOwnerUid : myUid,
       'lat': position.latitude,
       'lng': position.longitude,
       'speed': position.speed * 3.6,
@@ -3501,6 +3506,7 @@ class _DriverTrackingModeState extends State<DriverTrackingMode> {
       'speed': FieldValue.delete(),
       'updatedAt': FieldValue.serverTimestamp(),
       'sharing': false,
+      'sharerUid': FirebaseService.currentUser?.uid ?? '',
     }, SetOptions(merge: true));
   }
 
