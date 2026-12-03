@@ -8,7 +8,6 @@ const {logger} = require("firebase-functions");
 admin.initializeApp();
 
 const broadcastAdminUids = defineSecret("BROADCAST_ADMIN_UIDS");
-
 async function updateBroadcastStatus(snapshot, broadcastId, fields) {
   const batch = admin.firestore().batch();
   batch.update(snapshot.ref, fields);
