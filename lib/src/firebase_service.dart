@@ -24,10 +24,15 @@ class FirebaseService {
   }
 
   // OTP PHONE AUTH
+  // Firebase's resend token: "Resend OTP" reuses it, so Firebase is less
+  // likely to block retries as "too many requests".
+  static int? _resendToken;
+
   static Future<void> sendOTP({
     required String phone,
     required Function(String verificationId) onCodeSent,
     required Function(String error) onError,
+    bool resend = false,
   }) async {
     if (!_ready) {
       onError(
@@ -40,11 +45,15 @@ class FirebaseService {
     try {
       await _auth.verifyPhoneNumber(
         phoneNumber: phone,
-        timeout: const Duration(seconds: 120),
-        // forceResendingToken allows resending without waiting
-        forceResendingToken: null,
+        // 0 = Firebase's own SMS auto-read off. It never worked here (it needs
+        // an app code in the SMS) and its SMS receiver crashes on the
+        // "Allow NavGati to read this message" step (found in MITRA).
+        timeout: Duration.zero,
+        // "Resend OTP" reuses Firebase's token for the same number.
+        forceResendingToken: resend ? _resendToken : null,
         verificationCompleted: (PhoneAuthCredential credential) async {
           // Android auto-verify (SMS retrieval or Play Integrity): sign in silently
+          SmartAuth.instance.removeUserConsentApiListener();
           callbackFired = true;
           try {
             await _auth.signInWithCredential(credential);
@@ -53,6 +62,7 @@ class FirebaseService {
           } catch (_) {}
         },
         verificationFailed: (FirebaseAuthException e) {
+          SmartAuth.instance.removeUserConsentApiListener();
           String msg = e.message ?? 'OTP failed';
           if (e.code == 'invalid-phone-number') {
             msg = 'Invalid phone number. Use +91XXXXXXXXXX format.';
@@ -75,6 +85,7 @@ class FirebaseService {
           onError(msg);
         },
         codeSent: (String verificationId, int? resendToken) {
+          _resendToken = resendToken ?? _resendToken;
           callbackFired = true;
           onCodeSent(verificationId);
         },
@@ -90,12 +101,15 @@ class FirebaseService {
         // Ensure your Firebase project has the web app's domain in Authorized Domains.
       );
     } catch (e) {
+      SmartAuth.instance.removeUserConsentApiListener();
       onError('OTP failed: ${e.toString().replaceAll('Exception: ', '')}');
     }
   }
 
   static Future<bool> verifyOTP(
       {required String verificationId, required String otp}) async {
+    // Android verified the number instantly and signed in (no SMS needed).
+    if (verificationId == 'AUTO_VERIFIED') return currentUser != null;
     try {
       final cred = PhoneAuthProvider.credential(
           verificationId: verificationId, smsCode: otp.trim());

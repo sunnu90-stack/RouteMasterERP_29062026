@@ -932,7 +932,10 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen>
-    with TickerProviderStateMixin {
+    with
+        TickerProviderStateMixin,
+        WidgetsBindingObserver,
+        _OtpSmsMixin<LoginScreen> {
   bool _sent = false;
   bool _loading = false;
   bool _useEmail = false;
@@ -942,6 +945,8 @@ class _LoginScreenState extends State<LoginScreen>
   String _statusMsg = '';
   // WhatsApp OTP toggle — true = MSG91 WhatsApp, false = Firebase SMS
   bool _useWhatsApp = AppConfig.whatsAppOtpEnabled;
+  bool _resendNext = false;
+  DateTime _lastOtpAt = DateTime.now();
   final _phone = TextEditingController();
   final _otp = TextEditingController();
   late final AnimationController _ambient;
@@ -952,6 +957,7 @@ class _LoginScreenState extends State<LoginScreen>
   void dispose() {
     _ambient.dispose();
     _entrance.dispose();
+    disposeOtpSms();
     _phone.dispose();
     _otp.dispose();
     super.dispose();
@@ -960,6 +966,7 @@ class _LoginScreenState extends State<LoginScreen>
   @override
   void initState() {
     super.initState();
+    initOtpSms();
     _ambient = AnimationController(
       vsync: this,
       duration: const Duration(seconds: 12),
@@ -1007,8 +1014,10 @@ class _LoginScreenState extends State<LoginScreen>
     setState(() {
       _loading = true;
       _errorMsg = null;
-      _statusMsg =
-          _useWhatsApp ? 'Sending WhatsApp OTP...' : 'Sending SMS OTP...';
+      _statusMsg = _useWhatsApp
+          ? 'Sending WhatsApp OTP...'
+          : 'Checking this phone… a security page may open for a few seconds.';
+      _lastOtpAt = DateTime.now();
     });
 
     if (_useWhatsApp && AppConfig.hasMsg91) {
@@ -1032,9 +1041,13 @@ class _LoginScreenState extends State<LoginScreen>
       }
     } else {
       // ── Firebase SMS OTP ───────────────────────────────────
+      // Listen BEFORE the SMS is sent (see otp_sms.dart).
+      unawaited(listenForOtpSms());
       await FirebaseService.sendOTP(
         phone: '+91$ten',
+        resend: _resendNext,
         onCodeSent: (vid) {
+          if (mounted && vid != 'AUTO_VERIFIED') startSmsWait();
           if (mounted) {
             if (vid == 'AUTO_VERIFIED') {
               _handleSuccessfulLogin();
@@ -1060,6 +1073,43 @@ class _LoginScreenState extends State<LoginScreen>
         },
       );
     }
+  }
+
+  // A code read from the SMS or copied from the SMS app.
+  @override
+  void onOtpFound(String code) {
+    if (_loading) return;
+    _otp.text = code;
+    // The SMS can land a moment before Firebase confirms it was sent: then
+    // the box is filled and the user taps Verify.
+    if (_verificationId != null) _verifyOTP();
+  }
+
+  @override
+  bool get otpStepActive => _sent && !_loading;
+
+  // Same number again, using Firebase's resend token. 30-second gap.
+  Future<void> _resendOtp() async {
+    final wait = 30 - DateTime.now().difference(_lastOtpAt).inSeconds;
+    if (wait > 0) {
+      setState(() => _errorMsg = 'Please wait $wait seconds before resending.');
+      return;
+    }
+    _otp.clear();
+    _resendNext = true;
+    await _sendOTP();
+    _resendNext = false;
+  }
+
+  void _changeNumber() {
+    stopOtpSms();
+    setState(() {
+      _sent = false;
+      _verificationId = null;
+      _errorMsg = null;
+      _statusMsg = '';
+      _otp.clear();
+    });
   }
 
   Future<void> _handleSuccessfulLogin() async {
@@ -1773,7 +1823,7 @@ class _LoginScreenState extends State<LoginScreen>
                                                 textAlign: TextAlign.center),
                                             const SizedBox(height: 4),
                                             const Text(
-                                                'OTP can auto-fill from SMS. If browser verification appears, add SHA-1/SHA-256 and Play Integrity in Firebase to keep verification inside the app.',
+                                                'Before the SMS is sent, a quick security check may open and close by itself.',
                                                 style: TextStyle(
                                                     color: Color(0xFF64748B),
                                                     fontSize: 11),
@@ -1908,6 +1958,35 @@ class _LoginScreenState extends State<LoginScreen>
                                                     borderRadius: BorderRadius.circular(12),
                                                     borderSide: const BorderSide(color: Color(0xFFF59E0B), width: 2)))),
                                         const SizedBox(height: 8),
+                                        // Read the OTP from the SMS (works from Spam too).
+                                        otpSmsStep(const Color(0xFF0EA5E9)),
+                                        Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          children: [
+                                            TextButton(
+                                              onPressed:
+                                                  _loading ? null : _resendOtp,
+                                              child: const Text('Resend OTP',
+                                                  style: TextStyle(
+                                                      color: Color(0xFF0EA5E9),
+                                                      fontSize: 12,
+                                                      fontWeight:
+                                                          FontWeight.w700)),
+                                            ),
+                                            TextButton(
+                                              onPressed: _loading
+                                                  ? null
+                                                  : _changeNumber,
+                                              child: const Text('Change number',
+                                                  style: TextStyle(
+                                                      color: Color(0xFF64748B),
+                                                      fontSize: 12,
+                                                      fontWeight:
+                                                          FontWeight.w700)),
+                                            ),
+                                          ],
+                                        ),
                                         // Paste from clipboard button
                                         TextButton.icon(
                                           onPressed: () async {
@@ -2405,15 +2484,19 @@ class DriverQuickLoginScreen extends StatefulWidget {
   State<DriverQuickLoginScreen> createState() => _DriverQuickLoginScreenState();
 }
 
-class _DriverQuickLoginScreenState extends State<DriverQuickLoginScreen> {
+class _DriverQuickLoginScreenState extends State<DriverQuickLoginScreen>
+    with WidgetsBindingObserver, _OtpSmsMixin<DriverQuickLoginScreen> {
   final _phone = TextEditingController();
   final _otp = TextEditingController();
   bool _sent = false, _loading = false;
   String? _errorMsg, _verificationId;
+  bool _resendNext = false;
+  DateTime _lastOtpAt = DateTime.now();
 
   @override
   void initState() {
     super.initState();
+    initOtpSms();
     _phone.addListener(() {
       final t = _phone.text;
       String cleaned = t
@@ -2440,13 +2523,26 @@ class _DriverQuickLoginScreenState extends State<DriverQuickLoginScreen> {
       setState(() => _errorMsg = 'Enter 10-digit number');
       return;
     }
+    // Listen BEFORE the SMS is sent (see otp_sms.dart).
+    unawaited(listenForOtpSms());
     setState(() {
       _loading = true;
       _errorMsg = null;
     });
     await FirebaseService.sendOTP(
       phone: '+91$digits',
+      resend: _resendNext,
       onCodeSent: (vid) {
+        _lastOtpAt = DateTime.now();
+        // Android verified the number instantly and already signed in.
+        if (vid == 'AUTO_VERIFIED') {
+          if (mounted) {
+            _verificationId = vid;
+            _verify();
+          }
+          return;
+        }
+        startSmsWait();
         if (mounted) {
           setState(() {
             _verificationId = vid;
@@ -2466,8 +2562,53 @@ class _DriverQuickLoginScreenState extends State<DriverQuickLoginScreen> {
     );
   }
 
+  @override
+  void dispose() {
+    disposeOtpSms();
+    _phone.dispose();
+    _otp.dispose();
+    super.dispose();
+  }
+
+  // A code read from the SMS or copied from the SMS app.
+  @override
+  void onOtpFound(String code) {
+    if (_loading) return;
+    _otp.text = code;
+    if (_verificationId != null) _verify();
+  }
+
+  @override
+  bool get otpStepActive => _sent && !_loading;
+
+  // Same number again, using Firebase's resend token. 30-second gap.
+  Future<void> _resendOtp() async {
+    final wait = 30 - DateTime.now().difference(_lastOtpAt).inSeconds;
+    if (wait > 0) {
+      setState(() => _errorMsg = 'Please wait $wait seconds before resending.');
+      return;
+    }
+    _otp.clear();
+    _resendNext = true;
+    await _sendOTP();
+    _resendNext = false;
+  }
+
+  void _changeNumber() {
+    stopOtpSms();
+    setState(() {
+      _sent = false;
+      _verificationId = null;
+      _errorMsg = null;
+      _otp.clear();
+    });
+  }
+
   Future<void> _verify() async {
-    if (_verificationId == null || _otp.text.length < 6) return;
+    if (_verificationId == null ||
+        (_verificationId != 'AUTO_VERIFIED' && _otp.text.length < 6)) {
+      return;
+    }
     setState(() => _loading = true);
     final ok = await FirebaseService.verifyOTP(
         verificationId: _verificationId!, otp: _otp.text.trim());
@@ -2586,6 +2727,31 @@ class _DriverQuickLoginScreenState extends State<DriverQuickLoginScreen> {
               Text(_errorMsg!,
                   style: const TextStyle(color: Colors.red, fontSize: 12),
                   textAlign: TextAlign.center),
+            ],
+            if (_sent) ...[
+              const SizedBox(height: 10),
+              otpSmsStep(const Color(0xFF10B981)),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  TextButton(
+                    onPressed: _loading ? null : _resendOtp,
+                    child: const Text('Resend OTP',
+                        style: TextStyle(
+                            color: Color(0xFF10B981),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700)),
+                  ),
+                  TextButton(
+                    onPressed: _loading ? null : _changeNumber,
+                    child: const Text('Change number',
+                        style: TextStyle(
+                            color: Color(0xFF64748B),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700)),
+                  ),
+                ],
+              ),
             ],
             const SizedBox(height: 20),
             SizedBox(

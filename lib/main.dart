@@ -36,6 +36,8 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:smart_auth/smart_auth.dart';
+import 'package:android_intent_plus/android_intent.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:url_launcher/url_launcher.dart';
 
@@ -55,6 +57,7 @@ part 'src/engines.dart';
 part 'src/ai.dart';
 part 'src/app.dart';
 part 'src/auth_screens.dart';
+part 'src/otp_sms.dart';
 part 'src/main_shell.dart';
 part 'src/search_fields.dart';
 part 'src/feature_screens.dart';
