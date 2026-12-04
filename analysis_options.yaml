@@ -6,6 +6,8 @@ analyzer:
     - build/**
     - android/**
     - ios/**
+    # Our copy of the smart_auth plugin (its tests/tools aren't part of the app).
+    - packages/**
   errors:
     deprecated_member_use: ignore
     unnecessary_library_name: ignore

@@ -4,6 +4,8 @@
 build/
 .widget_preview/
 flutter-plugins-dependencies
+# Gradle's own cache folders (e.g. inside packages/smart_auth/android)
+.gradle/
 
 # Secrets - never upload
 keys.json
