@@ -39,6 +39,11 @@
       ]
     }
   ],
+  "hosting": {
+    "public": "public",
+    "cleanUrls": true,
+    "ignore": ["firebase.json", "**/.*"]
+  },
   "firestore": {
     "database": "(default)",
     "rules": "firestore.rules",

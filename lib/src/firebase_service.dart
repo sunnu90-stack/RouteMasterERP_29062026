@@ -203,6 +203,8 @@ class FirebaseService {
   static Future<void> syncPublicDriverLinks(List<Driver> drivers) async {
     if (!_ready || currentUser == null) return;
     final uid = currentUser!.uid;
+    // Only the fleet owner's own phone writes driver login links, not staff.
+    if (dataOwnerUid != uid) return;
     for (final d in drivers) {
       if (d.phone.isEmpty) continue;
       final digits = d.phone.replaceAll(RegExp(r'\D'), '');

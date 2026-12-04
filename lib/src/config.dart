@@ -127,10 +127,11 @@ class AppConfig {
 // Placeholders until the documents are drafted and legally vetted.
 // ══════════════════════════════════════════════════════════════════
 class LegalConfig {
-  // TODO(launch): Add the hosted, legally vetted Privacy Policy URL.
-  static const String privacyPolicyUrl = '';
-  // TODO(launch): Add the hosted, legally vetted Terms of Service URL.
-  static const String termsUrl = '';
+  // TODO(launch): Update the page text once the lawyer has vetted it.
+  static const String privacyPolicyUrl =
+      'https://liquid-logistics.web.app/privacy';
+  // TODO(launch): Update the page text once the lawyer has vetted it.
+  static const String termsUrl = 'https://liquid-logistics.web.app/terms';
 
   // TODO(launch): Replace with the appointed Grievance Officer's name, email and address.
   static const String grievanceName = 'Grievance Officer (to be appointed)';
@@ -150,7 +151,8 @@ NavGati (operated by the RouteMaster ERP team) helps transport businesses manage
 - Identity: name, phone number, email (login and contact).
 - Driver KYC: driving licence, the last 4 digits of Aadhaar, photos (driver verification).
 - Business: company name, GSTIN, trips, invoices, payments.
-- Location: vehicle/trip location, only when you turn on tracking.
+- Location: phone location when a driver turns on trip sharing, and GPS tracker location of vehicles the fleet owner has fitted with trackers.
+- Staff: name, phone and role of staff the fleet owner invites.
 - Technical: device information and app logs (security and fixing errors).
 We never store full Aadhaar numbers and we do not sell your data.
 
@@ -161,13 +163,13 @@ To run your account, record trips and payments, verify drivers, provide tracking
 You choose what you agree to when you first open the app and can withdraw consent at any time from Settings → Privacy & Your Data.
 
 5. Sharing
-Only with service providers that run the app (Google Firebase in India, Google Maps) and, if you use them, finance partners. Never sold. Disclosed to authorities only when the law requires it.
+Only with service providers that run the app: Google Firebase (database in India), Google Maps and, if you use them, finance partners (KredX). The optional AI assistant and document reading use AI providers (Google Gemini, Groq, OpenRouter, Sarvam AI); except Sarvam AI, these process data outside India (USA and other countries). Never sold. Disclosed to authorities only when the law requires it.
 
 6. Storage and security
-Data is stored on servers in India, sent over encrypted connections, and each account can only see its own data.
+Our database is in India. Data is sent over encrypted connections, each account can only see its own data, and staff see only what their role allows.
 
 7. How long we keep it
-Financial and tax records: 8 years (Indian tax law). Driver KYC: deleted 1 year after the driver leaves. Account data: deleted when you delete your account, except records the law requires us to keep.
+Financial and tax records: 8 years (Indian tax law). Live location points: 90 days. Notifications and vehicle alerts: 180 days. Security logs: 3 years. Driver details: until the fleet owner removes the driver. Account data: deleted when you delete your account, except records the law requires us to keep. Old data is deleted automatically.
 
 8. Your rights
 Access a copy of your data, correct it, delete your account, withdraw consent, nominate someone, and raise a grievance. Use Settings → Privacy & Your Data, or contact the Grievance Officer.

@@ -287,6 +287,78 @@ exports.cleanupDeletedAccount = functionsV1
     });
 
 // ══════════════════════════════════════════════════════════════════
+// DPDP retention: delete old data automatically every night (2:30 AM IST)
+// Periods match the Privacy Policy, section 7. Change them only together.
+// ══════════════════════════════════════════════════════════════════
+const {onSchedule: onRetentionSchedule} = require("firebase-functions/v2/scheduler");
+
+const RETENTION_DAYS = {
+  liveLocations: 90,
+  loadEvents: 180,
+  notifications: 180,
+  alerts: 180,
+  aiUsage: 90,
+  auditLog: 3 * 365,
+};
+
+async function purgeOlderThan(query) {
+  let total = 0;
+  for (;;) {
+    const snap = await query.limit(400).get();
+    if (snap.empty) break;
+    const batch = admin.firestore().batch();
+    snap.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+    total += snap.size;
+    // Stop after 20,000 per run; the rest is picked up the next night.
+    if (snap.size < 400 || total >= 20000) break;
+  }
+  return total;
+}
+
+exports.dailyRetentionCleanup = onRetentionSchedule({
+  schedule: "30 2 * * *",
+  timeZone: "Asia/Kolkata",
+  region: "asia-south1",
+  timeoutSeconds: 540,
+  memory: "512MiB",
+}, async () => {
+  const db = admin.firestore();
+  const before = (days) =>
+    admin.firestore.Timestamp.fromMillis(Date.now() - days * 24 * 3600e3);
+  const jobs = {
+    liveLocations: db.collection("live_locations")
+        .where("updatedAt", "<", before(RETENTION_DAYS.liveLocations)),
+    loadEvents: db.collection("loadEvents")
+        .where("timestamp", "<", before(RETENTION_DAYS.loadEvents)),
+    notifications: db.collectionGroup("notifications")
+        .where("timestamp", "<", before(RETENTION_DAYS.notifications)),
+    alerts: db.collectionGroup("alerts")
+        .where("createdAt", "<", before(RETENTION_DAYS.alerts)),
+    aiUsage: db.collection("aiUsage")
+        .where("updatedAt", "<", before(RETENTION_DAYS.aiUsage)),
+    auditLog: db.collection("auditLog")
+        .where("at", "<", before(RETENTION_DAYS.auditLog)),
+  };
+  const done = {};
+  for (const [name, query] of Object.entries(jobs)) {
+    try {
+      done[name] = await purgeOlderThan(query);
+    } catch (e) {
+      done[name] = "error";
+      logger.error("Retention clean-up failed", {name, error: String(e)});
+    }
+  }
+  await db.collection("auditLog").add({
+    action: "retention_cleanup",
+    byUid: "system",
+    details: done,
+    at: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  logger.info("Retention clean-up done", done);
+});
+
+// ══════════════════════════════════════════════════════════════════
 // NavGati Operations: tracking, alerts, staff logins, partner feeds
 // (see tracking.js)
 // ══════════════════════════════════════════════════════════════════

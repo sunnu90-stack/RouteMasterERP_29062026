@@ -1,12 +1,15 @@
 rules_version = '2';
 
-// NavGati / Routemaster — Firestore security rules
+// NavGati / Routemaster — Firestore security rules  (v7)
+// Merges the operations module (staff roles via custom claims) with the
+// DPDP hardening from Phases 1–2B (v6).
 // Every company's data lives under users/{ownerUid}/… and is readable only
-// by that owner, their staff (custom claim ownerUid set by the server) and
-// NavGati admins. Shared marketplace collections stay open to signed-in users.
+// by that owner, their staff and NavGati admins. Drivers see only their own
+// record. Shared collections expose no personal data.
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // ── helpers ──────────────────────────────────────────────────
     function signedIn() { return request.auth != null; }
     function me() { return request.auth.uid; }
     function claim(k) { return request.auth.token.get(k, ''); }
@@ -52,6 +55,11 @@ service cloud.firestore {
       }
     }
 
+    // Admin "Fleet overview" tab reads every company's fleet in one query.
+    match /{path=**}/fleet/{vehicleId} {
+      allow read: if isAdmin();
+    }
+
     // ── Admin & config ───────────────────────────────────────────
     match /admins/{uid} {
       allow read: if isOwner(uid) || isAdmin();
@@ -69,53 +77,112 @@ service cloud.firestore {
     match /adminNotifications/{id} {
       allow read, write: if isAdmin();
     }
+    // Admin action log: only admins add entries (as themselves); nobody edits.
     match /auditLog/{id} {
-      allow create: if signedIn();
+      allow create: if isAdmin() && request.resource.data.get('byUid', '') == me();
       allow read: if isAdmin();
       allow update, delete: if false;
     }
 
-    // ── Driver lookup & reputation (shared) ──────────────────────
-    match /publicDrivers/{id} {
-      allow read: if signedIn();
-      allow create, update: if signedIn() &&
-        request.resource.data.get('fleetOwnerUid', '') == me();
-      allow delete: if signedIn() &&
-        resource.data.get('fleetOwnerUid', '') == me();
+    // ── Driver login links: only the driver or their fleet owner ──
+    match /publicDrivers/{phone} {
+      allow get: if phoneIs(phone) ||
+        (signedIn() && resource.data.get('fleetOwnerUid', '') == me()) ||
+        isAdmin();
+      allow list: if signedIn() &&
+        (resource.data.get('fleetOwnerUid', '') == me() || isAdmin());
+      allow create: if signedIn() &&
+        request.resource.data.get('fleetOwnerUid', '') == me() &&
+        request.resource.data.keys().hasOnly(['name', 'fleetOwnerUid', 'updatedAt']);
+      allow update: if signedIn() &&
+        resource.data.get('fleetOwnerUid', '') == me() &&
+        request.resource.data.get('fleetOwnerUid', '') == me() &&
+        request.resource.data.keys().hasOnly(['name', 'fleetOwnerUid', 'updatedAt']);
+      allow delete: if signedIn() && (
+        resource.data.get('fleetOwnerUid', '') == me() ||
+        resource.data.get('reportedByUid', '') == me() ||
+        isAdmin());
     }
-    match /driverReputation/{id} {
-      allow read, write: if signedIn();
+
+    // ── Shared driver reputation: status + trust score only ──────
+    match /driverReputation/{key} {
+      allow get: if signedIn();
+      allow list: if isAdmin();
+      allow create, update: if signedIn() &&
+        request.resource.data.keys().hasOnly(
+          ['isBlacklisted', 'trustPoints', 'violationsCount', 'isVerifiedBadge', 'updatedAt']);
+      allow delete: if isAdmin();
     }
 
     // ── Live location shared from a driver's phone ───────────────
     match /live_locations/{tripId} {
-      allow read: if signedIn() && (resource == null ||
+      allow get: if signedIn() && (resource == null ||
         resource.data.get('ownerUid', '') == me() ||
         resource.data.get('sharerUid', '') == me() ||
         isStaff(resource.data.get('ownerUid', '')) || isAdmin());
-      allow create, update: if signedIn() &&
+      allow list: if isAdmin();
+      allow create: if signedIn() &&
         request.resource.data.get('sharerUid', '') == me();
-      allow delete: if signedIn() &&
-        resource.data.get('sharerUid', '') == me();
+      allow update: if signedIn() &&
+        request.resource.data.get('sharerUid', '') == me() &&
+        resource.data.get('sharerUid', me()) == me();
+      allow delete: if signedIn() && (
+        resource.data.get('sharerUid', '') == me() || isAdmin());
     }
 
-    // ── Marketplace & business network (shared) ──────────────────
-    match /marketLoads/{id} {
-      allow read, create, update: if signedIn();
+    // ── Load board: all can see; only the poster edits; others may
+    //    only bid, or book a load that is still open ──────────────
+    match /marketLoads/{loadId} {
+      allow read: if signedIn();
+      allow create: if signedIn() &&
+        request.resource.data.get('postedBy', '') == me();
+      allow update: if signedIn() && (
+        resource.data.get('postedBy', '') == me() ||
+        isAdmin() ||
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['bids']) ||
+        (request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'bookedByUid', 'bookedByName', 'bookedVehicleNo']) &&
+          request.resource.data.get('bookedByUid', '') == me() &&
+          resource.data.get('status', 0) == 0));
       allow delete: if signedIn() &&
         (resource.data.get('postedBy', '') == me() || isAdmin());
     }
-    match /loadEvents/{id} { allow read, write: if signedIn(); }
+
+    // ── Shipment tracking ────────────────────────────────────────
+    match /loadEvents/{id} { allow read, create: if signedIn(); }
     match /vehicleStatus/{id} { allow read, write: if signedIn(); }
-    match /publicConsignors/{id} { allow read, write: if signedIn(); }
-    match /partyTrust/{id} {
-      allow read: if signedIn();
-      allow write: if signedIn() && id.matches(request.auth.uid + '_.*');
+
+    // ── Consignor trust: GSTIN only, no personal data ────────────
+    match /publicConsignors/{gstin} {
+      allow get: if signedIn();
+      allow list: if isAdmin();
+      allow create: if signedIn() &&
+        request.resource.data.keys().hasOnly(
+          ['gstin', 'trustPoints', 'flagged', 'isVerified', 'updatedAt']);
+      allow update: if signedIn() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(
+          ['gstin', 'trustPoints', 'flagged', 'isVerified', 'updatedAt']);
+      allow delete: if isAdmin();
     }
+
+    // ── Private per-company notes about parties ──────────────────
+    match /partyTrust/{docId} {
+      allow read, update, delete: if signedIn() &&
+        resource.data.get('uid', '') == me();
+      allow create: if signedIn() && request.resource.data.get('uid', '') == me();
+      allow read, write: if isAdmin();
+    }
+
+    // ── Complaints: you file and see your own; admins review ─────
     match /complaints/{id} {
-      allow read, create: if signedIn();
-      allow update, delete: if isAdmin();
+      allow create: if signedIn() &&
+        request.resource.data.get('reporterUid', '') == me();
+      allow read: if signedIn() && resource.data.get('reporterUid', '') == me();
+      allow read, update: if isAdmin();
+      allow delete: if false;
     }
+
+    // ── KredX finance applications ───────────────────────────────
     match /kredxApplications/{id} {
       allow read: if isAdmin() ||
         (signedIn() && resource.data.get('uid', '') == me());
@@ -126,7 +193,7 @@ service cloud.firestore {
     }
 
     // ── AI usage ─────────────────────────────────────────────────
-    match /ai_usage/{uid} {
+    match /ai_usage/{uid} {             // monthly plan cap, kept by the app
       allow read, write: if isOwner(uid);
     }
     match /aiUsage/{id} { allow read, write: if false; } // server only
@@ -136,5 +203,8 @@ service cloud.firestore {
     match /staffInvites/{phone} { allow read, write: if false; }
 
     // Everything else is closed.
+    match /{document=**} {
+      allow read, write: if false;
+    }
   }
 }
