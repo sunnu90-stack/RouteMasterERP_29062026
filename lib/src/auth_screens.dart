@@ -1171,8 +1171,8 @@ class _LoginScreenState extends State<LoginScreen>
           GoogleSignInExceptionCode.canceled => null,
           GoogleSignInExceptionCode.clientConfigurationError ||
           GoogleSignInExceptionCode.providerConfigurationError =>
-            'Google sign-in is not configured for this app. Check the Firebase and Google OAuth setup.',
-          _ => e.description ?? 'Could not choose a Google account.',
+            'Google sign-in isn\'t available right now. Please use Phone OTP.',
+          _ => 'Could not choose a Google account. Please try again.',
         };
       });
     } on FirebaseAuthException catch (e) {
@@ -1181,20 +1181,21 @@ class _LoginScreenState extends State<LoginScreen>
         _loading = false;
         _errorMsg = switch (e.code) {
           'operation-not-allowed' =>
-            'Google sign-in is not enabled in Firebase Authentication.',
+            'Google sign-in isn\'t available right now. Please use Phone OTP.',
           'account-exists-with-different-credential' =>
             'This email already uses another sign-in method. Sign in with that method instead.',
           'network-request-failed' => 'Network error. Check your connection.',
           'too-many-requests' =>
             'Too many attempts. Please wait and try again.',
-          _ => e.message ?? 'Could not sign in with Google. Please try again.',
+          _ => 'Could not sign in with Google. Please try again.',
         };
       });
     } on StateError catch (e) {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _errorMsg = e.message;
+        debugPrint('Google sign-in not set up: ${e.message}');
+        _errorMsg = 'Google sign-in isn\'t available right now. Please use Phone OTP.';
       });
     } catch (e) {
       debugPrint('Google authentication failed: $e');
@@ -1250,10 +1251,7 @@ class _LoginScreenState extends State<LoginScreen>
         } else {
           setState(() {
             _loading = false;
-            _errorMsg = 'Incorrect OTP. Check the code and try again.\n'
-                'If the problem persists:\n'
-                '• Make sure Phone Auth is enabled in Firebase Console\n'
-                '• Check SHA-1 fingerprint is added for this device';
+            _errorMsg = 'Incorrect OTP. Please check the code and try again.';
           });
         }
       } catch (e) {

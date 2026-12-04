@@ -63,26 +63,10 @@ class FirebaseService {
         },
         verificationFailed: (FirebaseAuthException e) {
           SmartAuth.instance.removeUserConsentApiListener();
-          String msg = e.message ?? 'OTP failed';
-          if (e.code == 'invalid-phone-number') {
-            msg = 'Invalid phone number. Use +91XXXXXXXXXX format.';
-          } else if (e.code == 'too-many-requests') {
-            msg = 'Too many OTP requests. Wait 1 hour and try again.';
-          } else if (e.code == 'app-not-authorized') {
-            msg =
-                'App not authorized. Add SHA-1 fingerprint to Firebase Console:\n'
-                '1. Run: cd android; .\\gradlew signingReport\n'
-                '2. Add the SHA-1 and SHA-256 for the installed build\'s signing certificate in Firebase Console → Project Settings → Your Android App.';
-          } else if (e.code == 'network-request-failed') {
-            msg = 'Network error. Check internet connection.';
-          } else if (e.code == 'quota-exceeded') {
-            msg =
-                'SMS quota exceeded for today. Try tomorrow or use test numbers in Firebase Console.';
-          } else if (e.code == 'missing-client-identifier') {
-            msg =
-                'SHA-1 fingerprint missing. Run cd android; .\\gradlew signingReport, then add the installed build\'s SHA-1 and SHA-256 in Firebase Console → Project Settings → Android App.';
-          }
-          onError(msg);
+          // Technical details go to the developer log only (adb logcat /
+          // flutter run). Users get a plain message.
+          debugPrint('Phone auth failed [${e.code}]: ${e.message}');
+          onError(phoneAuthMessage(e.code));
         },
         codeSent: (String verificationId, int? resendToken) {
           _resendToken = resendToken ?? _resendToken;
@@ -102,9 +86,24 @@ class FirebaseService {
       );
     } catch (e) {
       SmartAuth.instance.removeUserConsentApiListener();
-      onError('OTP failed: ${e.toString().replaceAll('Exception: ', '')}');
+      debugPrint('Phone auth crashed: $e');
+      onError(phoneAuthMessage(''));
     }
   }
+
+  /// What users see when phone login fails. Never shows setup or developer
+  /// details; the real error code is in the developer log.
+  static String phoneAuthMessage(String code) => switch (code) {
+        'invalid-phone-number' =>
+          'Please check the mobile number and try again.',
+        'too-many-requests' =>
+          'Too many attempts from this phone. Please wait a while and try again.',
+        'quota-exceeded' =>
+          'The OTP service is busy right now. Please try again later.',
+        'network-request-failed' =>
+          'No internet connection. Please connect and try again.',
+        _ => "We couldn't send the OTP right now. Please try again in a minute.",
+      };
 
   static Future<bool> verifyOTP(
       {required String verificationId, required String otp}) async {
