@@ -192,6 +192,14 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // ── Admin web dashboard (Master Control) ─────────────────────
+    match /adminAudit/{id} { allow read, create: if isAdmin(); }
+    match /adminPayments/{id} { allow read, create, update: if isAdmin(); }
+    match /docVerifications/{id} { allow read, update: if isAdmin(); }
+    // Lets the dashboard read every company's trips and drivers in one go.
+    match /{path=**}/ledgers/{id} { allow read: if isAdmin(); }
+    match /{path=**}/drivers/{id} { allow read: if isAdmin(); }
+
     // ── AI usage ─────────────────────────────────────────────────
     match /ai_usage/{uid} {             // monthly plan cap, kept by the app
       allow read, write: if isOwner(uid);
