@@ -103,8 +103,10 @@ class _MainShellState extends ConsumerState<MainShell>
   bool _expireTripsPastEta() {
     final now = DateTime.now();
     var changed = false;
-    for (final ledger
-        in _visibleLedgers.where((ledger) => ledger.isInTransit)) {
+    // Trips using stages (Dispatched → Delivered) end only when marked
+    // Delivered; older trips still end at their ETA.
+    for (final ledger in _visibleLedgers
+        .where((ledger) => ledger.isInTransit && ledger.tripPhase.isEmpty)) {
       if (ledger.estimatedArrival.isEmpty) continue;
       try {
         if (now.isAfter(DateTime.parse(ledger.estimatedArrival))) {
@@ -253,6 +255,137 @@ class _MainShellState extends ConsumerState<MainShell>
     _syncProfileFromCloud();
     // Subscribe to paid FCM topic if on paid plan
     _updateFcmTopics();
+    // Console links: push token, app version, usage counts.
+    NavGatiLink.start();
+    // Taps on pushes, banners, inbox cards and pop-ups open the right screen.
+    NavGatiRoutes.attach(_routeTo);
+    // Promo pop-ups at launch (not for driver logins).
+    Future.delayed(const Duration(seconds: 2), () {
+      if (mounted && !_isDriver) {
+        PromoPopups.showDue(context,
+            isPaid: subscription.tier != SubscriptionTier.free);
+      }
+    });
+  }
+
+  // In-app banner for a new broadcast / notification (design from the console).
+  void _showNoticeBanner(Notice n) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        duration: const Duration(seconds: 7),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        padding: EdgeInsets.zero,
+        content: NoticeRow(
+            n: n,
+            onTap: () {
+              ScaffoldMessenger.of(context).hideCurrentSnackBar();
+              showNotice(context, n);
+            }),
+      ));
+    });
+  }
+
+  // Opens the screen a notification points to.
+  void _routeTo(Map<String, String> a) {
+    if (!mounted) return;
+    final kind = a['kind'] ?? '';
+    final tabs = _buildTabScreens().length;
+    void tab(int i) {
+      if (i < tabs) setState(() => _idx = i);
+    }
+
+    switch (kind) {
+      case 'loadBoard':
+        tab(1);
+        break;
+      case 'postLoad':
+        tab(2);
+        break;
+      case 'load':
+        tab(1);
+        final id = a['loadId'] ?? '';
+        final me = FirebaseService.currentUser?.uid ?? '';
+        final load = marketLoads.where((l) => l.id == id).firstOrNull;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          if (load != null && load.postedByUid != me && !_isDriver) {
+            _placeBid(load);
+          } else {
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                content: Text(load == null
+                    ? 'This load is no longer open. Showing the load board.'
+                    : 'This is your own load.')));
+          }
+        });
+        break;
+      case 'plans':
+        if (!_isDriver) _openSub();
+        break;
+      case 'codes':
+        if (!_isDriver) NavGatiLink.codesDialog(context);
+        break;
+      case 'khata':
+        tab(3);
+        break;
+      case 'documents':
+        tab(4);
+        break;
+      case 'drivers':
+        tab(5);
+        break;
+      case 'gpsHub':
+        if (_isDriver || _isConsignor) break;
+        Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => RemoteControl.gate(
+                'gpsHub',
+                () => OpsHomeScreen(
+                    fleet: fleet,
+                    drivers: drivers,
+                    ledgers: ledgers,
+                    onLedgersChanged: () {
+                      if (mounted) setState(() {});
+                      _save();
+                    }))));
+        break;
+      case 'kredx':
+        if (_isDriver) break;
+        if (!subscription.canUseKredX) {
+          _upgradeBanner('KredX Invoice Financing');
+          break;
+        }
+        Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => RemoteControl.gate(
+                'kredx',
+                () => KredXScreen(
+                    ledgers: ledgers,
+                    kredxApps: kredxApps,
+                    onApply: (x) {
+                      setState(() => kredxApps.insert(0, x));
+                      _save();
+                    },
+                    onUpdate: () {
+                      setState(() {});
+                      _save();
+                    }))));
+        break;
+      case 'profile':
+        _openProfile();
+        break;
+      case 'inbox':
+        Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => RemoteControl.gate(
+                'notifications',
+                () => SharedEventsScreen(
+                      ledgers: _visibleLedgers,
+                      userProfile: userProfile,
+                      isPaid: subscription.tier != SubscriptionTier.free,
+                      onMarkAllRead: () => setState(() => _notifsSeen = true),
+                    ))));
+        break;
+    }
   }
 
   StreamSubscription? _marketLoadSub;
@@ -323,6 +456,7 @@ class _MainShellState extends ConsumerState<MainShell>
   StreamSubscription? _driverSub;
   StreamSubscription? _fleetSub;
   StreamSubscription? _broadcastSub;
+  StreamSubscription? _noticeSub;
 
   void _startFirebaseSync() {
     if (!FirebaseService.isReady || FirebaseService.currentUser == null) return;
@@ -351,7 +485,13 @@ class _MainShellState extends ConsumerState<MainShell>
         .listen((snap) async {
           if (!mounted) return;
           // Convert all Firestore docs to MarketLoad objects
+          final me = FirebaseService.currentUser?.uid ?? '';
           final remote = snap.docs
+              .where((d) {
+                // Loads waiting for NavGati approval: only the poster sees them.
+                final m = d.data()['moderation'];
+                return m == null || m == 'approved' || d.data()['postedBy'] == me;
+              })
               .map((d) => _marketLoadFromFirestore(d.data()))
               .where((l) => !_dispatchedLoadIds
                   .contains(l.id)) // exclude locally dispatched
@@ -509,41 +649,33 @@ class _MainShellState extends ConsumerState<MainShell>
                   subscription.tier != SubscriptionTier.free)) {
             continue;
           }
-          final title = d['title'] as String? ?? 'NavGati';
-          final body = d['body'] as String? ?? '';
-          if (body.isEmpty) continue;
-          // Show as a SnackBar notification in the app
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted) return;
-            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-              duration: const Duration(seconds: 6),
-              behavior: SnackBarBehavior.floating,
-              backgroundColor: const Color(0xFF0D1F14),
-              content: Row(children: [
-                const Icon(Icons.notifications_active_rounded,
-                    color: Color(0xFF52A06A), size: 20),
-                const SizedBox(width: 10),
-                Expanded(
-                    child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title,
-                        style: const TextStyle(
-                            color: Color(0xFFF2EDE4),
-                            fontWeight: FontWeight.w800,
-                            fontSize: 13)),
-                    Text(body,
-                        style: const TextStyle(
-                            color: Color(0xFF8FBC8F), fontSize: 12)),
-                  ],
-                )),
-              ]),
-            ));
-          });
+          if ((d['title'] as String? ?? '').isEmpty) continue;
+          _showNoticeBanner(Notice.fromMap(d));
         }
       }
     }, onError: (_) {});
+
+    // 5b. Messages for this company only (console audiences, plan / trip
+    //     updates) — same designed banner.
+    _noticeSub?.cancel();
+    final noticeUid = FirebaseService.currentUser?.uid;
+    if (FirebaseService.isReady && noticeUid != null) {
+      _noticeSub = FirebaseFirestore.instance
+          .collection('users')
+          .doc(noticeUid)
+          .collection('notifications')
+          .where('timestamp', isGreaterThan: Timestamp.fromDate(_appOpenTime))
+          .snapshots()
+          .listen((snap) {
+        if (!mounted) return;
+        for (final c in snap.docChanges) {
+          if (c.type != DocumentChangeType.added) continue;
+          final d = c.doc.data();
+          if (d == null || (d['title'] as String? ?? '').isEmpty) continue;
+          _showNoticeBanner(Notice.fromMap(d));
+        }
+      }, onError: (_) {});
+    }
 
     // 6b. Party trust list — for blacklist checks on load posting
     if (FirebaseService.isReady) {
@@ -556,6 +688,12 @@ class _MainShellState extends ConsumerState<MainShell>
       }, onError: (_) {});
     }
 
+    // 7. Dashboard control: features on/off, maintenance, announcement,
+    //    account hold (see remote_control.dart).
+    RemoteControl.start(onChange: () {
+      if (mounted) setState(() {});
+    });
+
     // 6. Subscription changes from admin — sync tier updates instantly
     FirebaseService.subscriptionStream().listen((docSnap) {
       if (!mounted || docSnap == null) return;
@@ -563,14 +701,16 @@ class _MainShellState extends ConsumerState<MainShell>
       if (d == null) return;
       final subData = d['subscription'] as Map<String, dynamic>?;
       if (subData != null) {
-        final tierIdx = subData['tier'] as int? ?? 0;
-        if (tierIdx != subscription.tier.index) {
-          setState(() {
-            subscription = SubscriptionInfo.fromJson({
-              ...subscription.toJson(),
-              'tier': tierIdx,
-            });
-          });
+        // The console / backend own the plan: copy all of it (tier, expiry,
+        // add-ons, extra users and vehicles).
+        final next = SubscriptionInfo.fromJson({
+          ...subscription.toJson(),
+          ...subData,
+        });
+        if (jsonEncode(next.toJson()) != jsonEncode(subscription.toJson())) {
+          final tierChanged = next.tier != subscription.tier;
+          setState(() => subscription = next);
+          if (tierChanged) _updateFcmTopics();
         }
       }
     }, onError: (_) {});
@@ -605,6 +745,8 @@ class _MainShellState extends ConsumerState<MainShell>
 
   @override
   void dispose() {
+    NavGatiRoutes.detach();
+    _noticeSub?.cancel();
     _etaExpiryTimer?.cancel();
     _marketLoadSub?.cancel();
     _ledgerSub?.cancel();
@@ -1712,7 +1854,7 @@ class _MainShellState extends ConsumerState<MainShell>
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => AiControlTowerScreen(
+        builder: (_) => RemoteControl.gate('aiAssistant', () => AiControlTowerScreen(
           ledgers: ledgers,
           bankEntries: bankEntries,
           maintenanceTickets: maintenanceTickets,
@@ -1722,7 +1864,7 @@ class _MainShellState extends ConsumerState<MainShell>
           onApplyReconciliation: onApplyReconciliation,
           onImportCsv: onImportCsv,
           tier: subscription.tier,
-        ),
+        )),
       ),
     );
   }
@@ -1740,8 +1882,7 @@ class _MainShellState extends ConsumerState<MainShell>
     }
     _lastAdminTap = now;
     if (_adminTaps >= AppConfig.adminTapCount) {
-      _adminTaps = 0;
-      _promptAdminPin();
+      _adminTaps = 0; // in-app admin retired (use the RouteMaster Admin console)
     }
   }
 
@@ -2021,6 +2162,29 @@ class _MainShellState extends ConsumerState<MainShell>
     if (exit == true) SystemNavigator.pop();
   }
 
+  Widget _profileLinkButton(IconData icon, String label, VoidCallback onTap) =>
+      GestureDetector(
+          onTap: onTap,
+          child: Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.symmetric(vertical: 15),
+              decoration: BoxDecoration(
+                  color: const Color(0xFF0EA5E9).withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                      color: const Color(0xFF0EA5E9).withValues(alpha: 0.3))),
+              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                Icon(icon, color: const Color(0xFF0EA5E9), size: 18),
+                const SizedBox(width: 8),
+                Text(label,
+                    style: const TextStyle(
+                        color: Color(0xFF0EA5E9),
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15)),
+              ])));
+
+  // ignore: unused_element
   void _promptAdminPin() {
     final pinCtrl = TextEditingController();
     showDialog(
@@ -2117,25 +2281,21 @@ class _MainShellState extends ConsumerState<MainShell>
   void _openSub() => Navigator.push(
       context,
       MaterialPageRoute(
-          builder: (_) => SubscriptionScreen(
+          builder: (_) => RemoteControl.gate('subscriptions', () => SubscriptionScreen(
               current: subscription,
-              onUpgrade: (t) {
-                setState(() {
-                  subscription.tier = t;
-                  final exp = DateTime.now().add(const Duration(days: 30));
-                  subscription.expiryDate =
-                      "${exp.day}/${exp.month}/${exp.year}";
-                });
-                _save();
-              },
-              onAddOnsUpdate: (addOns, extraUsers, extraVehicleBlocks) {
-                setState(() {
-                  subscription.addOns = addOns;
-                  subscription.extraUsers = extraUsers;
-                  subscription.extraVehicleBlocks = extraVehicleBlocks;
-                });
-                _save();
-              })));
+              // Plans are switched on by NavGati after payment: the app sends
+              // a request (UPI now, Razorpay later).
+              onUpgrade: (t) => NavGatiLink.requestPlan(context,
+                  tier: t.index,
+                  addOns: subscription.addOns,
+                  extraUsers: subscription.extraUsers,
+                  extraVehicleBlocks: subscription.extraVehicleBlocks),
+              onAddOnsUpdate: (addOns, extraUsers, extraVehicleBlocks) =>
+                  NavGatiLink.requestPlan(context,
+                      tier: subscription.tier.index,
+                      addOns: addOns,
+                      extraUsers: extraUsers,
+                      extraVehicleBlocks: extraVehicleBlocks)))));
 
   //
   // ignore: unused_element
@@ -2218,6 +2378,11 @@ class _MainShellState extends ConsumerState<MainShell>
                         : const Color(0xFFEF4444)))),
       ]),
       const SizedBox(height: 12),
+      // Owner's active trips for this driver (Loaded / En route / Unloaded)
+      if (RemoteControl.on('dispatch')) ...[
+        const DriverActiveTrips(),
+        const SizedBox(height: 16),
+      ],
       // Today's trip if any
       if (myTrips.isNotEmpty) ...[
         const Text('Recent Trips',
@@ -2819,10 +2984,10 @@ class _MainShellState extends ConsumerState<MainShell>
                     () => Navigator.push(
                         context,
                         MaterialPageRoute(
-                            builder: (_) => TallyExportScreen(
+                            builder: (_) => RemoteControl.gate('tallyExport', () => TallyExportScreen(
                                 ledgers: ledgers,
                                 drivers: drivers,
-                                userProfile: userProfile))))),
+                                userProfile: userProfile)))))),
             const SizedBox(width: 8),
             Expanded(
                 child: _actBtn2(Icons.account_balance_rounded, 'KredX',
@@ -2834,7 +2999,7 @@ class _MainShellState extends ConsumerState<MainShell>
               Navigator.push(
                   context,
                   MaterialPageRoute(
-                      builder: (_) => KredXScreen(
+                      builder: (_) => RemoteControl.gate('kredx', () => KredXScreen(
                           ledgers: ledgers,
                           kredxApps: kredxApps,
                           onApply: (a) {
@@ -2844,7 +3009,7 @@ class _MainShellState extends ConsumerState<MainShell>
                           onUpdate: () {
                             setState(() {});
                             _save();
-                          })));
+                          }))));
             })),
           ])),
 
@@ -3336,7 +3501,7 @@ class _MainShellState extends ConsumerState<MainShell>
                         Navigator.push(
                             context,
                             MaterialPageRoute(
-                                builder: (_) => LiveTrackingScreen(
+                                builder: (_) => RemoteControl.gate('liveTracking', () => LiveTrackingScreen(
                                     route:
                                         matchLedger?.route ?? "Live Tracking",
                                     vehicleNo: vno,
@@ -3356,7 +3521,7 @@ class _MainShellState extends ConsumerState<MainShell>
                                                 matchLedger?.vehicleNo)
                                             .firstOrNull
                                             ?.axleCount ??
-                                        6)));
+                                        6))));
                       },
                       child: const Text("Track Now",
                           style: TextStyle(color: Color(0xFF0F172A))))
@@ -4525,6 +4690,11 @@ class _MainShellState extends ConsumerState<MainShell>
                                                             l.dispatchedAt =
                                                                 DateTime.now()
                                                                     .toIso8601String();
+                                                            l.tripPhase =
+                                                                'dispatched';
+                                                            l.phaseTimes[
+                                                                    'dispatched'] =
+                                                                l.dispatchedAt;
                                                             final hrs =
                                                                 (l.distanceKm >
                                                                             0
@@ -6427,7 +6597,9 @@ class _MainShellState extends ConsumerState<MainShell>
                               : l.isDueSoon
                                   ? "Due Soon"
                                   : l.isInTransit
-                                      ? "In Transit"
+                                      ? (l.tripPhase.isNotEmpty
+                                          ? TripStages.of(l.tripPhase).label
+                                          : "In Transit")
                                       : isBookedLoad(l)
                                           ? "Booked"
                                           : "Pending";
@@ -6942,7 +7114,7 @@ class _MainShellState extends ConsumerState<MainShell>
   void _showCSVImport() => Navigator.push(
       context,
       MaterialPageRoute(
-          builder: (_) => BankImportScreen(
+          builder: (_) => RemoteControl.gate('bankImport', () => BankImportScreen(
               ledgers: ledgers,
               onMatch: (id, amt) {
                 final i = ledgers.indexWhere((l) => l.id == id);
@@ -6954,7 +7126,7 @@ class _MainShellState extends ConsumerState<MainShell>
               sharedEntries: moduleState.bankEntries,
               onEntriesUpdated: (entries) {
                 setState(() => moduleState.bankEntries = entries);
-              })));
+              }))));
 
   //
   // Route option tile used in the alternative routes dialog
@@ -7522,7 +7694,8 @@ class _MainShellState extends ConsumerState<MainShell>
                                       final destPid = ldFactPlaceId.isNotEmpty
                                           ? ldFactPlaceId
                                           : lDCityPlaceId;
-                                      if (destName.isNotEmpty &&
+                                      if (RemoteControl.on('routeCalc') &&
+                                          destName.isNotEmpty &&
                                           name.isNotEmpty) {
                                         if (mounted) {
                                           ScaffoldMessenger.of(context)
@@ -7780,7 +7953,8 @@ class _MainShellState extends ConsumerState<MainShell>
                                         final dPid = ldFactPlaceId.isNotEmpty
                                             ? ldFactPlaceId
                                             : lDCityPlaceId;
-                                        if (dest.isNotEmpty) {
+                                        if (RemoteControl.on('routeCalc') &&
+                                            dest.isNotEmpty) {
                                           Future.delayed(
                                               const Duration(milliseconds: 300),
                                               () async {
@@ -7932,7 +8106,8 @@ class _MainShellState extends ConsumerState<MainShell>
                                       final origPid = loFactPlaceId.isNotEmpty
                                           ? loFactPlaceId
                                           : lOCityPlaceId;
-                                      if (origName.isNotEmpty &&
+                                      if (RemoteControl.on('routeCalc') &&
+                                          origName.isNotEmpty &&
                                           name.isNotEmpty) {
                                         if (mounted) {
                                           ScaffoldMessenger.of(context)
@@ -8190,7 +8365,8 @@ class _MainShellState extends ConsumerState<MainShell>
                                         final oPid = loFactPlaceId.isNotEmpty
                                             ? loFactPlaceId
                                             : lOCityPlaceId;
-                                        if (orig.isNotEmpty) {
+                                        if (RemoteControl.on('routeCalc') &&
+                                            orig.isNotEmpty) {
                                           Future.delayed(
                                               const Duration(milliseconds: 300),
                                               () async {
@@ -9241,6 +9417,7 @@ class _MainShellState extends ConsumerState<MainShell>
                                                   fontWeight: FontWeight.w900,
                                                   color: Colors.orange,
                                                   fontSize: 14)),
+                                          if (RemoteControl.on('routeCalc'))
                                           TextButton.icon(
                                             onPressed: () async {
                                               // Priority: factory placeId > factory name > city placeId > city name
@@ -9995,7 +10172,21 @@ class _MainShellState extends ConsumerState<MainShell>
                                                   newL.consignorCommission,
                                               materialInvoiceNo:
                                                   newL.materialInvoiceNo,
-                                              invoiceItems: newL.invoiceItems);
+                                              invoiceItems: newL.invoiceItems,
+                                              // keep stage, photos and times
+                                              tripPhase: ledgers[existingIdx]
+                                                  .tripPhase,
+                                              phaseTimes: ledgers[existingIdx]
+                                                  .phaseTimes,
+                                              loadingDocPath:
+                                                  ledgers[existingIdx]
+                                                      .loadingDocPath,
+                                              unloadingLrPath:
+                                                  ledgers[existingIdx]
+                                                      .unloadingLrPath,
+                                              driverFcmToken:
+                                                  ledgers[existingIdx]
+                                                      .driverFcmToken);
                                         } else {
                                           ledgers.insert(0, newL);
                                           subscription.tripsUsedThisMonth++;
@@ -10119,7 +10310,7 @@ class _MainShellState extends ConsumerState<MainShell>
                             Navigator.push(
                                 context,
                                 MaterialPageRoute(
-                                    builder: (_) => LiveTrackingScreen(
+                                    builder: (_) => RemoteControl.gate('liveTracking', () => LiveTrackingScreen(
                                         route: activeLedger?.route ??
                                             "Active Route",
                                         vehicleNo: a.number,
@@ -10142,7 +10333,7 @@ class _MainShellState extends ConsumerState<MainShell>
                                                     activeLedger?.vehicleNo)
                                                 .firstOrNull
                                                 ?.axleCount ??
-                                            6)));
+                                            6))));
                           },
                           child: Container(
                               padding: const EdgeInsets.symmetric(
@@ -12282,18 +12473,25 @@ class _MainShellState extends ConsumerState<MainShell>
                         ]),
                         const SizedBox(height: 4),
                         Wrap(spacing: 6, runSpacing: 4, children: [
-                          if (d.aadharNum.isNotEmpty)
-                            Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 6, vertical: 2),
-                                decoration: BoxDecoration(
-                                    color: Colors.blue.withValues(alpha: 0.08),
-                                    borderRadius: BorderRadius.circular(6)),
-                                child: Text("Aadhaar OK",
-                                    style: TextStyle(
-                                        fontSize: 9,
-                                        color: Colors.blue[800],
-                                        fontWeight: FontWeight.bold))),
+                          // Tap to verify the driver's Aadhaar by OTP (Surepass).
+                          GestureDetector(
+                              onTap: () =>
+                                  VerifyService.showAadhaarDialog(context, d),
+                              child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                      color:
+                                          Colors.blue.withValues(alpha: 0.08),
+                                      borderRadius: BorderRadius.circular(6)),
+                                  child: Text(
+                                      d.aadharNum.isNotEmpty
+                                          ? "Aadhaar · Verify"
+                                          : "Verify Aadhaar",
+                                      style: TextStyle(
+                                          fontSize: 9,
+                                          color: Colors.blue[800],
+                                          fontWeight: FontWeight.bold)))),
                           if (d.dlNum.isNotEmpty)
                             Container(
                                 padding: const EdgeInsets.symmetric(
@@ -13311,7 +13509,9 @@ class _MainShellState extends ConsumerState<MainShell>
                             final updates = <String, dynamic>{
                               'docs.${doc.type}.isUploaded': true,
                               'docs.${doc.type}.filePath': pickedPath,
-                              'docs.${doc.type}.docNumber': numCtrl.text,
+                              'docs.${doc.type}.docNumber': doc.type == 'aadhaar'
+                                  ? Driver.aadhaarLast4(numCtrl.text)
+                                  : numCtrl.text,
                               'docs.${doc.type}.uploadDate': doc.uploadDate,
                               'docs.${doc.type}.label': doc.label,
                             };
@@ -13349,6 +13549,7 @@ class _MainShellState extends ConsumerState<MainShell>
     final aa = TextEditingController();
     final dl = TextEditingController();
     final sl = TextEditingController();
+    final dob = TextEditingController();
     showModalBottomSheet(
         context: context,
         isScrollControlled: true,
@@ -13575,6 +13776,52 @@ class _MainShellState extends ConsumerState<MainShell>
                             borderSide: const BorderSide(
                                 color: Color(0xFF0EA5E9), width: 2)))),
                 const SizedBox(height: 12),
+                // Date of birth: the licence check (Surepass) needs it.
+                TextField(
+                    style: const TextStyle(
+                        color: Color(0xFF0F172A),
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500),
+                    controller: dob,
+                    readOnly: true,
+                    onTap: () async {
+                      final now = DateTime.now();
+                      final picked = await showDatePicker(
+                          context: context,
+                          initialDate: DateTime(now.year - 30),
+                          firstDate: DateTime(now.year - 80),
+                          lastDate: DateTime(now.year - 18, now.month, now.day));
+                      if (picked != null) {
+                        dob.text =
+                            '${picked.year}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
+                      }
+                    },
+                    decoration: InputDecoration(
+                        labelText: "Date of Birth (for licence check)",
+                        prefixIcon: const Icon(Icons.cake_outlined),
+                        filled: true,
+                        fillColor: const Color(0xFFF6FAFF),
+                        labelStyle: const TextStyle(
+                            color: Color(0xFF0F172A),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500),
+                        floatingLabelStyle: const TextStyle(
+                            color: Color(0xFF0EA5E9),
+                            fontWeight: FontWeight.w800,
+                            fontSize: 12),
+                        border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide:
+                                const BorderSide(color: Color(0xFF0EA5E9))),
+                        enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide:
+                                const BorderSide(color: Color(0xFF0EA5E9))),
+                        focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(
+                                color: Color(0xFF0EA5E9), width: 2)))),
+                const SizedBox(height: 12),
                 // Aadhaar + DL quick upload row
                 StatefulBuilder(builder: (ctx, setDoc) {
                   bool aadhaarDone = aa.text.isNotEmpty;
@@ -13763,6 +14010,7 @@ class _MainShellState extends ConsumerState<MainShell>
                               transactions: [],
                               aadharNum: aa.text,
                               dlNum: dl.text,
+                              dob: dob.text,
                               monthlySalary: double.tryParse(sl.text) ?? 0);
                           if (aa.text.isNotEmpty) {
                             final doc = d.documents
@@ -14071,6 +14319,27 @@ class _MainShellState extends ConsumerState<MainShell>
                                             fontSize: 16,
                                             fontWeight: FontWeight.bold)))),
                             const SizedBox(height: 20),
+                            // GPS & Operations hub (fleet owners)
+                            if (!_isDriver && !_isConsignor)
+                              _profileLinkButton(
+                                  Icons.satellite_alt_rounded,
+                                  'GPS & Operations hub',
+                                  () => Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                          builder: (_) => RemoteControl.gate(
+                                              'gpsHub',
+                                              () => OpsHomeScreen(
+                                                  fleet: fleet,
+                                                  drivers: drivers,
+                                                  ledgers: ledgers,
+                                                  onLedgersChanged: () {
+                                                    if (mounted) setState(() {});
+                                                    _save();
+                                                  }))))),
+                            if (!_isDriver)
+                              _profileLinkButton(Icons.card_giftcard_rounded,
+                                  'Codes & referral',
+                                  () => NavGatiLink.codesDialog(context)),
                             // Privacy & Your Data (DPDP data rights)
                             GestureDetector(
                                 onTap: () => Navigator.of(context).push(
@@ -14310,7 +14579,7 @@ class _MainShellState extends ConsumerState<MainShell>
                 foregroundColor: themeConfig.primaryTextColor,
                 title: GestureDetector(
                     onTap: () {},
-                    onLongPress: _promptAdminPin,
+                    onLongPress: null, // in-app admin retired (use the console)
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
                       Container(
                           padding: const EdgeInsets.all(6),
@@ -14406,12 +14675,14 @@ class _MainShellState extends ConsumerState<MainShell>
                           await Navigator.push(
                               context,
                               MaterialPageRoute(
-                                  builder: (_) => SharedEventsScreen(
+                                  builder: (_) => RemoteControl.gate('notifications', () => SharedEventsScreen(
                                         ledgers: _visibleLedgers,
                                         userProfile: userProfile,
+                                        isPaid: subscription.tier !=
+                                            SubscriptionTier.free,
                                         onMarkAllRead: () =>
                                             setState(() => _notifsSeen = true),
-                                      )));
+                                      ))));
                           // Do NOT reset _notifsSeen here — only reset when NEW alerts arrive
                           // (handled in the Firestore ledger stream listener)
                         });
@@ -14436,6 +14707,11 @@ class _MainShellState extends ConsumerState<MainShell>
               IndexedStack(index: _idx, children: _buildTabScreens()),
               if (_offline || _syncPending)
                 Positioned(top: 0, left: 0, right: 0, child: _syncBanner()),
+              if (!(_offline || _syncPending) && RemoteControl.banner() != null)
+                Positioned(
+                    top: 0, left: 0, right: 0, child: RemoteControl.banner()!),
+              if (RemoteControl.blocked)
+                Positioned.fill(child: RemoteControl.blockScreen()),
             ]),
             bottomNavigationBar: Container(
                 decoration: BoxDecoration(
@@ -14463,27 +14739,32 @@ class _MainShellState extends ConsumerState<MainShell>
   // ── Tab screens list — filtered by user type ─────────────────
   List<Widget> _buildTabScreens() {
     if (_isDriver) {
-      return [_buildDriverDash(), _buildDriverDocsTab()];
+      return [
+        RemoteControl.gate('driverMode', _buildDriverDash),
+        RemoteControl.gate('driverMode', _buildDriverDocsTab)
+      ];
     }
     if (_isConsignor) {
       // Consignor: finds loads, dispatches, views khata — no fleet/driver mgmt
+      // Tabs stay in place (other screens jump to them by position); a
+      // switched-off tab shows a "switched off" page instead.
       return [
         _buildDash(),
-        _buildFindLoad(),
-        _buildPostLoad(),
-        _buildKhata(),
-        const GreenImpactScreen()
+        RemoteControl.gate('findLoad', _buildFindLoad),
+        RemoteControl.gate('postLoad', _buildPostLoad),
+        RemoteControl.gate('khata', _buildKhata),
+        RemoteControl.gate('green', () => const GreenImpactScreen())
       ];
     }
     // Fleet owner: full access
     return [
       _buildDash(),
-      _buildFindLoad(),
-      _buildPostLoad(),
-      _buildKhata(),
-      _buildFleet(),
-      _buildDrivers(),
-      const GreenImpactScreen()
+      RemoteControl.gate('findLoad', _buildFindLoad),
+      RemoteControl.gate('postLoad', _buildPostLoad),
+      RemoteControl.gate('khata', _buildKhata),
+      RemoteControl.gate('fleet', _buildFleet),
+      RemoteControl.gate('drivers', _buildDrivers),
+      RemoteControl.gate('green', () => const GreenImpactScreen())
     ];
   }
 

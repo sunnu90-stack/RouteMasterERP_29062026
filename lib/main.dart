@@ -1,4 +1,4 @@
-﻿library;
+library;
 
 import 'dart:async';
 import 'dart:convert';
@@ -58,9 +58,14 @@ part 'src/ai.dart';
 part 'src/app.dart';
 part 'src/auth_screens.dart';
 part 'src/otp_sms.dart';
+part 'src/remote_control.dart';
+part 'src/verify_service.dart';
 part 'src/main_shell.dart';
 part 'src/search_fields.dart';
 part 'src/feature_screens.dart';
 part 'src/painters.dart';
 part 'src/navgati_ops.dart';
+part 'src/navgati_link.dart';
+part 'src/trip_stages.dart';
+part 'src/rich_notice.dart';
 part '_old_files/green_impact_screen.dart';

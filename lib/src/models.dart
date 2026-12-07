@@ -828,7 +828,9 @@ class DriverDoc {
         'isUploaded': isUploaded,
         'fileName': fileName,
         'uploadDate': uploadDate,
-        'docNumber': docNumber,
+        // Never store a full Aadhaar number (only the last 4 digits).
+        'docNumber':
+            type == 'aadhaar' ? Driver.aadhaarLast4(docNumber) : docNumber,
         'expiryDate': expiryDate,
         'filePath': filePath,
         'mimeType': mimeType
@@ -1278,6 +1280,7 @@ class Driver {
   }
 
   String id, name, phone, aadharNum, dlNum;
+  String dob; // yyyy-mm-dd — needed for the licence check (Surepass)
   String selfieDocPath, aadhaarDocPath, dlDocPath;
   String? fleetOwnerUid;
   double balance, monthlySalary;
@@ -1298,6 +1301,7 @@ class Driver {
       required this.transactions,
       this.aadharNum = "",
       this.dlNum = "",
+      this.dob = "",
       this.selfieDocPath = "",
       this.aadhaarDocPath = "",
       this.dlDocPath = "",
@@ -1338,6 +1342,7 @@ class Driver {
         'phone10': Driver.lastTenDigits(phone),
         'aadharNum': Driver.aadhaarLast4(aadharNum),
         'dlNum': dlNum,
+        'dob': dob,
         'selfieDocPath': selfieDocPath,
         'aadhaarDocPath': aadhaarDocPath,
         'dlDocPath': dlDocPath,
@@ -1361,6 +1366,7 @@ class Driver {
           (j['transactions'] as List).map((t) => DriverTx.fromJson(t)).toList(),
       aadharNum: Driver.aadhaarLast4(j['aadharNum'] ?? ""),
       dlNum: j['dlNum'] ?? "",
+      dob: j['dob'] ?? "",
       selfieDocPath: j['selfieDocPath'] ?? "",
       aadhaarDocPath: j['aadhaarDocPath'] ?? "",
       dlDocPath: j['dlDocPath'] ?? "",
@@ -1444,6 +1450,8 @@ class TripLedger {
   String
       tripPhase; // 'dispatched' → 'loading_docs_uploaded' → 'en_route' → 'unloading_docs_uploaded' → 'completed'
   String driverFcmToken; // driver's FCM token for push notifications
+  // When each trip stage was reached: {'dispatched': ISO time, ...}
+  Map<String, String> phaseTimes;
   TripLedger(
       {required this.id,
       required this.date,
@@ -1493,8 +1501,10 @@ class TripLedger {
       this.tripPhase = '',
       this.driverFcmToken = '',
       List<InvoiceItem>? invoiceItems,
+      Map<String, String>? phaseTimes,
       this.materialInvoiceNo = ""})
-      : invoiceItems = invoiceItems ?? [];
+      : invoiceItems = invoiceItems ?? [],
+        phaseTimes = phaseTimes ?? {};
 
   double get gstAmount {
     if (gstType == GstType.none) return 0;
@@ -1592,6 +1602,7 @@ class TripLedger {
         'unloadingLrPath': unloadingLrPath,
         'tripPhase': tripPhase,
         'driverFcmToken': driverFcmToken,
+        'phaseTimes': phaseTimes,
         'materialInvoiceNo': materialInvoiceNo,
         'invoiceItems': invoiceItems.map((i) => i.toJson()).toList()
       };
@@ -1638,10 +1649,15 @@ class TripLedger {
       estimatedArrival: j['estimatedArrival'] ?? '',
       isInTransit: j['isInTransit'] ?? false,
       platformCommission: (j['platformCommission'] as num? ?? 0).toDouble(),
+      consignorCommission: (j['consignorCommission'] as num? ?? 0).toDouble(),
       loadingDocPath: j['loadingDocPath'] ?? '',
       unloadingLrPath: j['unloadingLrPath'] ?? '',
       tripPhase: j['tripPhase'] ?? '',
       driverFcmToken: j['driverFcmToken'] ?? '',
+      phaseTimes: (j['phaseTimes'] is Map)
+          ? (j['phaseTimes'] as Map)
+              .map((k, v) => MapEntry(k.toString(), v.toString()))
+          : <String, String>{},
       materialInvoiceNo: j['materialInvoiceNo'] ?? '',
       invoiceItems: (j['invoiceItems'] as List? ?? [])
           .map((i) => InvoiceItem.fromJson(i))

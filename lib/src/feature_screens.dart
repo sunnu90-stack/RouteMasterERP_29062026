@@ -1162,53 +1162,29 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
                             onPressed: () {
                               double amt = double.tryParse(amtCtrl.text) ?? 0;
                               if (amt <= 0) return;
-                              final upd = TripLedger(
-                                  id: _l.id,
-                                  date: _l.date,
-                                  partyName: _l.partyName,
-                                  vehicleNo: _l.vehicleNo,
-                                  route: _l.route,
-                                  ownership: _l.ownership,
-                                  eWayBillNo: _l.eWayBillNo,
-                                  materialName: _l.materialName,
-                                  loadingPoint: _l.loadingPoint,
-                                  unloadingPoint: _l.unloadingPoint,
-                                  loadingState: _l.loadingState,
-                                  unloadingState: _l.unloadingState,
-                                  consignorPhone: _l.consignorPhone,
-                                  consignorEmail: _l.consignorEmail,
-                                  consignorGstin: _l.consignorGstin,
-                                  freightBilled: _l.freightBilled,
-                                  paymentReceived: type == "Payment Received"
-                                      ? _l.paymentReceived + amt
-                                      : _l.paymentReceived,
-                                  diesel: _l.diesel,
-                                  toll: _l.toll,
-                                  driverExp: _l.driverExp,
-                                  materialLoss: type == "Short Landing Claim"
-                                      ? _l.materialLoss + amt
-                                      : _l.materialLoss,
-                                  marketTruckFreight: _l.marketTruckFreight,
-                                  marketAdvancePaid: _l.marketAdvancePaid,
-                                  penalties: (type == "Penalty Deducted" ||
-                                          type == "Other Deduction")
-                                      ? _l.penalties + amt
-                                      : _l.penalties,
-                                  tdsDeduction: type == "TDS Deducted"
-                                      ? _l.tdsDeduction + amt
-                                      : _l.tdsDeduction,
-                                  distanceKm: _l.distanceKm,
-                                  fuelEconomy: _l.fuelEconomy,
-                                  driverName: _l.driverName,
-                                  paymentTermsDays: _l.paymentTermsDays,
-                                  lrNotes: _l.lrNotes.isNotEmpty
-                                      ? "${_l.lrNotes}\n$type: Rs.${amt.toStringAsFixed(0)} - ${noteCtrl.text}"
-                                      : "$type: Rs.${amt.toStringAsFixed(0)} - ${noteCtrl.text}",
-                                  gstType: _l.gstType,
-                                  gstRate: _l.gstRate,
-                                  isGstInclusive: _l.isGstInclusive,
-                                  weightTons: _l.weightTons,
-                                  weightUnit: _l.weightUnit);
+                              // Copy every field (stage, dispatch time,
+                              // documents…) and change only the amounts.
+                              final note =
+                                  "$type: Rs.${amt.toStringAsFixed(0)} - ${noteCtrl.text}";
+                              final upd = TripLedger.fromJson({
+                                ..._l.toJson(),
+                                'paymentReceived': type == "Payment Received"
+                                    ? _l.paymentReceived + amt
+                                    : _l.paymentReceived,
+                                'materialLoss': type == "Short Landing Claim"
+                                    ? _l.materialLoss + amt
+                                    : _l.materialLoss,
+                                'penalties': (type == "Penalty Deducted" ||
+                                        type == "Other Deduction")
+                                    ? _l.penalties + amt
+                                    : _l.penalties,
+                                'tdsDeduction': type == "TDS Deducted"
+                                    ? _l.tdsDeduction + amt
+                                    : _l.tdsDeduction,
+                                'lrNotes': _l.lrNotes.isNotEmpty
+                                    ? "${_l.lrNotes}\n$note"
+                                    : note,
+                              });
                               setState(() => _l = upd);
                               widget.onUpdateLedger(upd);
                               Navigator.pop(c);
@@ -1386,6 +1362,16 @@ class _TripDetailScreenState extends State<TripDetailScreen> {
                               fuelEconomy: l.fuelEconomy)));
                 }))
               ]),
+              // Trip stages (console switch: 'dispatch')
+              if (RemoteControl.on('dispatch')) ...[
+                const SizedBox(height: 16),
+                TripStageCard(
+                    ledger: _l,
+                    onChanged: (upd) {
+                      setState(() => _l = upd);
+                      widget.onUpdateLedger(upd);
+                    }),
+              ],
             ])),
             const SizedBox(height: 16),
             _card(
@@ -5510,64 +5496,52 @@ class _AdvancedAdminScreenState extends State<AdvancedAdminScreen>
   // ════════════════════════════════════════════════════════════════
   // TAB 10 — VERIFY DOCS (Surepass API)
   // ════════════════════════════════════════════════════════════════
-  // HOW TO GET API KEY: Sign up at https://surepass.io → Dashboard → API Keys
-  // Free trial: 100 API calls. Covers RC, PAN, Aadhaar OTP, DL, GSTIN, Bank verification.
-  static const _surepassToken =
-      'YOUR_SUREPASS_API_TOKEN'; // Replace with your token
-
+  // Checks go through NavGati's backend (VerifyService → Cloud Function
+  // verifyLookup), which holds the Surepass key and the monthly limit.
+  // No key in the app. Results seen in the last 180 days are free.
   Future<void> _runVerification() async {
     final num = _verifyNumCtrl.text.trim();
     if (num.isEmpty) return;
+    String dob = '';
+    if (_verifyType == 'DL') {
+      final picked = await showDatePicker(
+          context: context,
+          helpText: "Driver's date of birth",
+          initialDate: DateTime(DateTime.now().year - 30),
+          firstDate: DateTime(1940),
+          lastDate: DateTime.now());
+      if (picked == null) return;
+      dob =
+          '${picked.year}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
+    }
     setState(() {
       _verifying = true;
       _verifyResult = '';
     });
-
-    final endpoints = {
-      'RC': 'https://kyc-api.surepass.io/api/v1/rc/rc-full',
-      'PAN': 'https://kyc-api.surepass.io/api/v1/pan/pan',
-      'DL':
-          'https://kyc-api.surepass.io/api/v1/driving-license/driving-license',
-      'GSTIN': 'https://kyc-api.surepass.io/api/v1/gstin/gstin',
-      'VAHAN': 'https://kyc-api.surepass.io/api/v1/rc/rc-full',
+    const types = {
+      'RC': 'rc',
+      'VAHAN': 'rc',
+      'PAN': 'pan',
+      'DL': 'dl',
+      'GSTIN': 'gstin',
     };
-    final bodyKeys = {
-      'RC': 'id_number',
-      'PAN': 'id_number',
-      'DL': 'id_number',
-      'GSTIN': 'id_number',
-      'VAHAN': 'id_number',
-    };
-
     try {
-      final resp = await http.post(
-        Uri.parse(endpoints[_verifyType]!),
-        headers: {
-          'Authorization': 'Bearer $_surepassToken',
-          'Content-Type': 'application/json'
-        },
-        body: jsonEncode({bodyKeys[_verifyType]!: num}),
-      );
-      final data = jsonDecode(resp.body);
-      if (data['success'] == true) {
-        final d = data['data'] as Map<String, dynamic>;
-        final lines = d.entries
-            .where((e) => e.value != null && e.value.toString().isNotEmpty)
-            .map((e) => '${e.key}: ${e.value}')
-            .join('\n');
-        setState(() {
-          _verifyResult = lines;
-          _verifying = false;
-        });
-      } else {
-        setState(() {
-          _verifyResult = 'Error: ${data['message'] ?? 'Verification failed'}';
-          _verifying = false;
-        });
-      }
+      final r = await VerifyService.adminLookup(types[_verifyType]!, num,
+          dob: dob);
+      final summary = Map<String, dynamic>.from(r['summary'] as Map? ?? {});
+      final lines = summary.entries
+          .where((e) => e.value != null && e.value.toString().isNotEmpty)
+          .map((e) => '${e.key}: ${e.value}')
+          .join('\n');
+      setState(() {
+        _verifyResult = r['found'] == true
+            ? '${r['shown'] ?? ''}${r['fromCache'] == true ? '  (earlier result, no charge)' : ''}\n$lines'
+            : 'Error: ${r['message'] ?? 'Not found'}';
+        _verifying = false;
+      });
     } catch (e) {
       setState(() {
-        _verifyResult = 'Network error: $e';
+        _verifyResult = 'Error: ${e.toString().replaceFirst('Exception: ', '')}';
         _verifying = false;
       });
     }
@@ -5585,13 +5559,13 @@ class _AdvancedAdminScreenState extends State<AdvancedAdminScreen>
           Row(children: [
             Icon(Icons.info_outline, color: Colors.amber.shade700, size: 16),
             const SizedBox(width: 6),
-            Text('Surepass API Setup',
+            Text('Surepass document checks',
                 style: TextStyle(
                     fontWeight: FontWeight.w800, color: Colors.amber.shade800))
           ]),
           const SizedBox(height: 6),
           Text(
-              '1. Go to surepass.io → Sign up (free 100 calls)\n2. Get your API token from Dashboard → API Keys\n3. Replace YOUR_SUREPASS_API_TOKEN in main.dart line with your token\n4. Supported: RC Lookup, PAN, Driving Licence, GSTIN, Aadhaar (requires KYC tier)',
+              'Checks run through NavGati\'s secure backend. The Surepass key and the monthly limit are managed in the RouteMaster Admin console (Document checks). Driver Aadhaar is verified by OTP from the Drivers tab.',
               style: TextStyle(fontSize: 12, color: Colors.amber.shade900)),
         ]),
       ),
@@ -6775,12 +6749,15 @@ class SharedEventsScreen extends StatelessWidget {
   final List<TripLedger> ledgers;
   final UserProfile userProfile;
   final VoidCallback onMarkAllRead;
+  // Paid accounts also see "paid plans only" announcements.
+  final bool isPaid;
 
   const SharedEventsScreen({
     super.key,
     required this.ledgers,
     required this.userProfile,
     required this.onMarkAllRead,
+    this.isPaid = false,
   });
 
   @override
@@ -6814,14 +6791,19 @@ class SharedEventsScreen extends StatelessWidget {
               if (docs.isEmpty) return _note('No messages yet.');
               return Column(children: [
                 for (final doc in docs)
-                  _tile(
-                    icon: Icons.mark_email_unread_rounded,
-                    title: (doc.data()['message'] as String?) ??
-                        (doc.data()['title'] as String?) ??
-                        'Message',
-                    subtitle: _when(doc.data()['timestamp']),
-                    unread: doc.data()['isRead'] == false,
-                  ),
+                  Builder(builder: (c) {
+                    final n = Notice.fromMap(doc.data());
+                    return NoticeRow(
+                        n: n,
+                        unread: doc.data()['isRead'] == false,
+                        when: _when(doc.data()['timestamp']),
+                        onTap: () {
+                          if (doc.data()['isRead'] == false) {
+                            doc.reference.update({'isRead': true}).ignore();
+                          }
+                          showNotice(c, n);
+                        });
+                  }),
               ]);
             },
           ),
@@ -6834,18 +6816,22 @@ class SharedEventsScreen extends StatelessWidget {
                 .limit(20)
                 .snapshots(),
             builder: (ctx, snap) {
-              final docs = snap.data?.docs ?? const [];
+              final docs = (snap.data?.docs ?? const [])
+                  .where((d) {
+                    final t = d.data()['target'] as String? ?? 'all_users';
+                    return t == 'all_users' || (t == 'paid_tier' && isPaid);
+                  })
+                  .toList();
               if (docs.isEmpty) return _note('No announcements yet.');
               return Column(children: [
                 for (final doc in docs)
-                  _tile(
-                    icon: Icons.campaign_rounded,
-                    title: (doc.data()['title'] as String?) ?? 'NavGati',
-                    subtitle: [
-                      (doc.data()['body'] as String?) ?? '',
-                      _when(doc.data()['sentAt']),
-                    ].where((s) => s.isNotEmpty).join('\n'),
-                  ),
+                  Builder(builder: (c) {
+                    final n = Notice.fromMap(doc.data());
+                    return NoticeRow(
+                        n: n,
+                        when: _when(doc.data()['sentAt']),
+                        onTap: () => showNotice(c, n));
+                  }),
               ]);
             },
           ),

@@ -27,11 +27,28 @@ void main() async {
     // Handle FCM messages when app is in foreground
     FirebaseMessaging.onMessage.listen((RemoteMessage message) {
       debugPrint('FCM foreground: ${message.notification?.title}');
-      // In-app notification is handled by broadcastsStream in _MainShellState
+      // In-app banners come from the broadcasts / notifications listeners
+      // in _MainShellState.
     });
-    // Get FCM token for targeted notifications (optional - log for debugging)
-    final token = await messaging.getToken();
-    debugPrint('FCM Token: $token');
+    // A push tapped in the phone's tray opens the screen it points to
+    // (app in background, or started by the tap).
+    FirebaseMessaging.onMessageOpenedApp
+        .listen((m) => NavGatiRoutes.fromPush(m.data));
+    final firstPush = await messaging.getInitialMessage();
+    if (firstPush != null) NavGatiRoutes.fromPush(firstPush.data);
+    // The push token is saved to the account by NavGatiLink.start()
+    // (after sign-in) so the console can send targeted notifications.
+    // App errors go to the console's "App insights".
+    final prevOnError = FlutterError.onError;
+    FlutterError.onError = (details) {
+      prevOnError?.call(details);
+      NavGatiLink.reportError(details.exception, details.stack, 'flutter')
+          .ignore();
+    };
+    PlatformDispatcher.instance.onError = (error, stack) {
+      NavGatiLink.reportError(error, stack, 'platform').ignore();
+      return true;
+    };
   } catch (e) {
     debugPrint(
         'Warning Firebase not configured - using local storage only: $e');

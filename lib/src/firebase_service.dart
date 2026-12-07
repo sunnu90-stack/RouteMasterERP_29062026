@@ -347,12 +347,15 @@ class FirebaseService {
   }
 
   // ── SUBSCRIPTION SYNC ─────────────────────────────────────────
+  // Plans are changed only by NavGati (console / backend). The app saves
+  // just its monthly trip counter.
   static Future<void> saveSubscription(Map<String, dynamic> subJson) async {
     if (!_ready || currentUser == null) return;
     try {
-      await _db.collection('users').doc(_uid).set(
-          {'subscription': subJson, 'updatedAt': FieldValue.serverTimestamp()},
-          SetOptions(merge: true));
+      await _db.collection('users').doc(_uid).set({
+        'subscription': {'tripsUsedThisMonth': subJson['tripsUsedThisMonth'] ?? 0},
+        'updatedAt': FieldValue.serverTimestamp()
+      }, SetOptions(merge: true));
     } catch (_) {}
   }
 
@@ -1005,8 +1008,15 @@ class FirebaseService {
         .limit(60)
         .snapshots()
         .map((s) {
-          final list =
-              s.docs.map((d) => MarketLoad.fromJson(d.data())).toList();
+          final me = currentUser?.uid ?? '';
+          final list = s.docs
+              .where((d) {
+                // Loads waiting for NavGati approval: only the poster sees them.
+                final m = d.data()['moderation'];
+                return m == null || m == 'approved' || d.data()['postedBy'] == me;
+              })
+              .map((d) => MarketLoad.fromJson(d.data()))
+              .toList();
           list.sort((a, b) => b.postedDate.compareTo(a.postedDate));
           return list;
         });

@@ -62,9 +62,9 @@ class AppConfig {
   // Set true once MSG91 is configured — makes WhatsApp the default OTP method
   static const bool whatsAppOtpEnabled =
       false; // flip to true after MSG91 setup
-  static const String appVersion = "5.0.2";
+  static const String appVersion = "5.0.3";
   // Must equal the number after "+" in pubspec.yaml (5.0.1+6 → 6).
-  static const int buildNumber = 7;
+  static const int buildNumber = 8;
   // ── OWNER PHONES — demo data shows for these numbers, others start clean ──
   // Set in keys.json: "OWNER_PHONES": "9xxxxxxxxx,7xxxxxxxxx" (never on GitHub).
   static const String _ownerPhonesRaw =
@@ -154,6 +154,7 @@ NavGati (operated by the RouteMaster ERP team) helps transport businesses manage
 - Location: phone location when a driver turns on trip sharing, and GPS tracker location of vehicles the fleet owner has fitted with trackers.
 - Staff: name, phone and role of staff the fleet owner invites.
 - Technical: device information and app logs (security and fixing errors).
+- Document checks: results of checking vehicle RC, driving licence (needs date of birth), GSTIN, PAN or bank account against official records; Aadhaar OTP check result (name, year of birth, last 4 digits only).
 We never store full Aadhaar numbers and we do not sell your data.
 
 3. Why we use it
@@ -163,13 +164,13 @@ To run your account, record trips and payments, verify drivers, provide tracking
 You choose what you agree to when you first open the app and can withdraw consent at any time from Settings → Privacy & Your Data.
 
 5. Sharing
-Only with service providers that run the app: Google Firebase (database in India), Google Maps and, if you use them, finance partners (KredX). The optional AI assistant and document reading use AI providers (Google Gemini, Groq, OpenRouter, Sarvam AI); except Sarvam AI, these process data outside India (USA and other countries). Never sold. Disclosed to authorities only when the law requires it.
+Only with service providers that run the app: Google Firebase (database in India), Google Maps, Surepass Technologies (document checks, India) and, if you use them, finance partners (KredX). The optional AI assistant and document reading use AI providers (Google Gemini, Groq, OpenRouter, Sarvam AI); except Sarvam AI, these process data outside India (USA and other countries). Never sold. Disclosed to authorities only when the law requires it.
 
 6. Storage and security
 Our database is in India. Data is sent over encrypted connections, each account can only see its own data, and staff see only what their role allows.
 
 7. How long we keep it
-Financial and tax records: 8 years (Indian tax law). Live location points: 90 days. Notifications and vehicle alerts: 180 days. Security logs: 3 years. Driver details: until the fleet owner removes the driver. Account data: deleted when you delete your account, except records the law requires us to keep. Old data is deleted automatically.
+Financial and tax records: 8 years (Indian tax law). Live location points: 90 days. Notifications and vehicle alerts: 180 days. Security logs: 3 years. Driver details: until the fleet owner removes the driver. Document check results: while the record exists (a copy used to avoid repeat checks is deleted after 180 days). Account data: deleted when you delete your account, except records the law requires us to keep. Old data is deleted automatically.
 
 8. Your rights
 Access a copy of your data, correct it, delete your account, withdraw consent, nominate someone, and raise a grievance. Use Settings → Privacy & Your Data, or contact the Grievance Officer.

@@ -608,6 +608,7 @@ class _PrivacySettingsScreenState extends State<PrivacySettingsScreen> {
   Future<void> _export() async {
     setState(() => _busy = true);
     final data = await PrivacyService.exportMyData();
+    NavGatiLink.logDataRequest('access').ignore(); // DPDP register
     setState(() => _busy = false);
     if (!mounted) return;
     final pretty = const JsonEncoder.withIndent('  ').convert(data);
@@ -832,6 +833,12 @@ class GrievanceScreen extends StatelessWidget {
                 title: Text(email),
                 onTap: () => launchUrl(Uri.parse(
                     'mailto:$email?subject=NavGati%20data%20grievance')),
+              ),
+              ListTile(
+                leading: const Icon(Icons.report_outlined),
+                title: const Text('Raise a complaint in the app'),
+                subtitle: const Text('Goes straight to our Grievance Officer'),
+                onTap: () => NavGatiLink.grievanceDialog(context),
               ),
               ListTile(
                   leading: const Icon(Icons.location_on_outlined),
