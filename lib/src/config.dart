@@ -62,9 +62,9 @@ class AppConfig {
   // Set true once MSG91 is configured — makes WhatsApp the default OTP method
   static const bool whatsAppOtpEnabled =
       false; // flip to true after MSG91 setup
-  static const String appVersion = "5.0.3";
+  static const String appVersion = "5.0.4";
   // Must equal the number after "+" in pubspec.yaml (5.0.1+6 → 6).
-  static const int buildNumber = 8;
+  static const int buildNumber = 9;
   // ── OWNER PHONES — demo data shows for these numbers, others start clean ──
   // Set in keys.json: "OWNER_PHONES": "9xxxxxxxxx,7xxxxxxxxx" (never on GitHub).
   static const String _ownerPhonesRaw =

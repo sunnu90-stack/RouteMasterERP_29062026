@@ -2,7 +2,7 @@ name: liquid_logistics
 description: RouteMaster ERP - Transport & Logistics Management System (marketed as NavGati)
 publish_to: 'none'
 
-version: 5.0.3+8
+version: 5.0.4+9
 
 environment:
   sdk: '>=3.0.0 <4.0.0'

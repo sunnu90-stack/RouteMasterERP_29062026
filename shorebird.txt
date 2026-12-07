@@ -9,3 +9,9 @@ shorebird release android --artifact=apk --flutter-version=3.47.2 -- --dart-defi
 
 //patches from now on go to 5.0.3+8
 shorebird patch --platforms=android --release-version=5.0.3+8 -- --dart-define-from-file=keys.json
+
+//APK release 5.0.4+9 (Dec 2026) - real phones only (32 + 64-bit ARM), ~48 MB instead of 74 MB
+shorebird release android --artifact=apk --target-platform=android-arm --target-platform=android-arm64 --flutter-version=3.47.2 -- --dart-define-from-file=keys.json
+
+//patches from now on go to 5.0.4+9
+shorebird patch --platforms=android --release-version=5.0.4+9 -- --dart-define-from-file=keys.json
