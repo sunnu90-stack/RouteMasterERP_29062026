@@ -15,3 +15,9 @@ shorebird release android --artifact=apk --target-platform=android-arm --target-
 
 //patches from now on go to 5.0.4+9
 shorebird patch --platforms=android --release-version=5.0.4+9 -- --dart-define-from-file=keys.json
+
+//APK release 5.0.5+10 (Dec 2026) - new google-services.json, Google sign-in
+shorebird release android --artifact=apk --target-platform=android-arm --target-platform=android-arm64 --flutter-version=3.47.2 -- --dart-define-from-file=keys.json
+
+//patches from now on go to 5.0.5+10
+shorebird patch --platforms=android --release-version=5.0.5+10 -- --dart-define-from-file=keys.json
