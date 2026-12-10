@@ -189,22 +189,27 @@ class FirebaseService {
         verificationId: verificationId, smsCode: otp.trim()));
   }
 
+  /// Firebase error code of the last failed number link ('' if none).
+  static String lastLinkErrorCode = '';
+
   static Future<String?> _linkPhoneCredential(AuthCredential cred) async {
     final u = currentUser;
     if (u == null) return 'Please sign in again.';
+    lastLinkErrorCode = '';
     try {
       await u.linkWithCredential(cred);
       await u.reload();
       return null;
     } on FirebaseAuthException catch (e) {
       debugPrint('Link phone failed [${e.code}]: ${e.message}');
+      lastLinkErrorCode = e.code;
       return switch (e.code) {
         'invalid-verification-code' =>
           'Incorrect OTP. Please check the code and try again.',
         'session-expired' || 'code-expired' =>
           'This OTP has expired. Please ask for a new one.',
         'credential-already-in-use' || 'account-exists-with-different-credential' =>
-          'This mobile number already has a NavGati account. Use "Sign in with a different account" and log in with this number\'s OTP.',
+          'This mobile number already has a NavGati account with its own data. Tap "Use my existing account" below to keep that data.',
         'provider-already-linked' => null,
         _ => 'Could not add this number. Please try again.',
       };

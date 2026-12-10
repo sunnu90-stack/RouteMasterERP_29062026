@@ -15222,6 +15222,9 @@ class _MainShellState extends ConsumerState<MainShell>
         docTile("Selfie / Photo", "selfie", selfieP, Icons.camera_alt_rounded),
         docTile("Aadhaar Card", "aadhaar", aadhaarP, Icons.credit_card_rounded),
         docTile("Driving Licence (DL)", "dl", dlP, Icons.drive_eta_rounded),
+        const SizedBox(height: 16),
+        // Add Google sign-in to THIS account (keeps all its data).
+        if (!_isDriver) const ConnectGoogleTile(),
         const SizedBox(height: 24),
         GestureDetector(
             onTap: () => showDialog(

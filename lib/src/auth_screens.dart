@@ -938,7 +938,6 @@ class _LoginScreenState extends State<LoginScreen>
   bool _sent = false;
   bool _loading = false;
   bool _useEmail = false;
-  static bool _googleSignInInitialized = false;
   String? _verificationId;
   String? _errorMsg;
   String _statusMsg = '';
@@ -1152,14 +1151,7 @@ class _LoginScreenState extends State<LoginScreen>
         throw StateError(
             'Authentication service is unavailable. Try again later.');
       }
-      final googleSignIn = GoogleSignIn.instance;
-      if (!_googleSignInInitialized) {
-        await googleSignIn.initialize(
-            serverClientId: AppConfig.googleWebClientId.isEmpty
-                ? null
-                : AppConfig.googleWebClientId);
-        _googleSignInInitialized = true;
-      }
+      final googleSignIn = await GoogleAuthHelper.ready();
       final account = await googleSignIn.authenticate();
       final idToken = account.authentication.idToken;
       if (idToken == null) {

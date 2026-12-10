@@ -27,6 +27,8 @@ class _PhoneLinkScreenState extends State<PhoneLinkScreen>
   bool _busy = false;
   String? _error;
   DateTime? _lastSent;
+  // The number already belongs to an older NavGati account (with data).
+  bool _numberTaken = false;
 
   @override
   void initState() {
@@ -115,6 +117,10 @@ class _PhoneLinkScreenState extends State<PhoneLinkScreen>
       setState(() {
         _busy = false;
         _error = err;
+        _numberTaken = const {
+          'credential-already-in-use',
+          'account-exists-with-different-credential'
+        }.contains(FirebaseService.lastLinkErrorCode);
       });
       return;
     }
@@ -132,6 +138,45 @@ class _PhoneLinkScreenState extends State<PhoneLinkScreen>
         content: Text('Mobile number verified.')));
     Navigator.pushReplacement(
         context, MaterialPageRoute(builder: (_) => widget.next()));
+  }
+
+  /// The number already has an account with data: remove the empty
+  /// Google-only account just created, then sign in with the number. After
+  /// that, Profile → "Connect Google account" adds Google to the old account.
+  Future<void> _useExistingAccount() async {
+    setState(() => _busy = true);
+    stopOtpSms();
+    final u = FirebaseService.currentUser;
+    if (u != null && (u.phoneNumber ?? '').isEmpty) {
+      try {
+        final doc = await FirebaseFirestore.instance
+            .collection('users')
+            .doc(u.uid)
+            .get();
+        final hasData =
+            ((doc.data() ?? const {})['companyName'] as String? ?? '')
+                .trim()
+                .isNotEmpty;
+        if (!hasData) await u.delete();
+      } catch (_) {/* keep going: signing out is enough */}
+    }
+    try {
+      await GoogleSignIn.instance.signOut();
+    } catch (_) {}
+    try {
+      await FirebaseService.auth.signOut();
+    } catch (_) {}
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('rm_session_active', false);
+    if (!mounted) return;
+    Navigator.pushAndRemoveUntil(context,
+        MaterialPageRoute(builder: (_) => const LoginScreen()), (_) => false);
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        duration: Duration(seconds: 10),
+        behavior: SnackBarBehavior.floating,
+        content: Text(
+            'Sign in with Phone OTP using your number. Then open Profile → '
+            '"Connect Google account" to use Google sign-in with all your data.')));
   }
 
   Future<void> _useAnotherAccount() async {
@@ -254,6 +299,12 @@ class _PhoneLinkScreenState extends State<PhoneLinkScreen>
                                     _busy ? null : () => _send(resend: true),
                                 child: const Text('Resend OTP')),
                           ]),
+                    if (_numberTaken) ...[
+                      const SizedBox(height: 8),
+                      OutlinedButton(
+                          onPressed: _busy ? null : _useExistingAccount,
+                          child: const Text('Use my existing account')),
+                    ],
                     const SizedBox(height: 8),
                     TextButton(
                         onPressed: _busy ? null : _useAnotherAccount,
@@ -264,6 +315,118 @@ class _PhoneLinkScreenState extends State<PhoneLinkScreen>
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+// ── Google sign-in shared by the login screen and Profile ─────────
+class GoogleAuthHelper {
+  GoogleAuthHelper._();
+  static bool _ready = false;
+
+  /// GoogleSignIn, set up once (with the Web client ID from keys.json).
+  static Future<GoogleSignIn> ready() async {
+    final g = GoogleSignIn.instance;
+    if (!_ready) {
+      await g.initialize(
+          serverClientId: AppConfig.googleWebClientId.isEmpty
+              ? null
+              : AppConfig.googleWebClientId);
+      _ready = true;
+    }
+    return g;
+  }
+}
+
+/// Profile: add Google sign-in to the account the user is signed in to, so
+/// "Sign in with Google" later opens this same account and all its data.
+class ConnectGoogleTile extends StatefulWidget {
+  const ConnectGoogleTile({super.key});
+  @override
+  State<ConnectGoogleTile> createState() => _ConnectGoogleTileState();
+}
+
+class _ConnectGoogleTileState extends State<ConnectGoogleTile> {
+  bool _busy = false;
+
+  String get _googleEmail {
+    final u = FirebaseService.currentUser;
+    if (u == null) return '';
+    for (final p in u.providerData) {
+      if (p.providerId == 'google.com') return p.email ?? u.email ?? 'Google';
+    }
+    return '';
+  }
+
+  Future<void> _connect() async {
+    final u = FirebaseService.currentUser;
+    if (u == null) return;
+    setState(() => _busy = true);
+    String msg;
+    var ok = false;
+    try {
+      final g = await GoogleAuthHelper.ready();
+      final account = await g.authenticate();
+      final idToken = account.authentication.idToken;
+      if (idToken == null) throw StateError('no id token');
+      await u.linkWithCredential(GoogleAuthProvider.credential(idToken: idToken));
+      await u.reload();
+      ok = true;
+      msg = 'Google account connected. You can now sign in with Google or Phone OTP; both open this account.';
+    } on GoogleSignInException catch (e) {
+      msg = e.code == GoogleSignInExceptionCode.canceled
+          ? ''
+          : 'Google sign-in isn\'t available right now. Please try later.';
+    } on FirebaseAuthException catch (e) {
+      debugPrint('Connect Google failed [${e.code}]: ${e.message}');
+      msg = switch (e.code) {
+        'provider-already-linked' => 'A Google account is already connected.',
+        'credential-already-in-use' || 'email-already-in-use' =>
+          'This Google account is already used by a separate NavGati login. '
+              'Sign out, choose "Sign in with Google", enter your mobile number and tap '
+              '"Use my existing account" — then come back here and connect again.',
+        'requires-recent-login' =>
+          'For safety, please sign out and sign in again, then connect Google.',
+        _ => 'Could not connect Google. Please try again.',
+      };
+    } catch (_) {
+      msg = 'Google sign-in isn\'t available right now. Please try later.';
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (msg.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          duration: const Duration(seconds: 8),
+          backgroundColor: ok ? Colors.green : null,
+          behavior: SnackBarBehavior.floating,
+          content: Text(msg)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final email = _googleEmail;
+    return Card(
+      child: ListTile(
+        leading: Icon(
+            email.isEmpty ? Icons.account_circle_outlined : Icons.verified_user,
+            color: email.isEmpty ? const Color(0xFF0EA5E9) : Colors.green),
+        title: Text(email.isEmpty
+            ? 'Connect Google account'
+            : 'Google sign-in connected'),
+        subtitle: Text(email.isEmpty
+            ? 'Then "Sign in with Google" opens this account with all your data.'
+            : email),
+        trailing: email.isNotEmpty
+            ? null
+            : (_busy
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.chevron_right)),
+        onTap: email.isEmpty && !_busy ? _connect : null,
       ),
     );
   }
