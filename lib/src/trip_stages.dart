@@ -95,7 +95,10 @@ class TripStages {
   static Future<String?> takePhoto(BuildContext context) async {
     try {
       final x = await ImagePicker().pickImage(
-          source: ImageSource.camera, imageQuality: 40, maxWidth: 1280);
+          source: ImageSource.camera,
+          imageQuality: SlimUpload.proofQuality,
+          maxWidth: SlimUpload.proofMaxSide,
+          maxHeight: SlimUpload.proofMaxSide);
       if (x == null) return null;
       final bytes = await x.readAsBytes();
       if (bytes.length > 650000) {

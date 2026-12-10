@@ -28,6 +28,16 @@ class _ConsentGateState extends State<ConsentGate> {
   }
 
   Future<void> _check() async {
+    // Accounts that signed in with Google must add a verified mobile number
+    // first (also catches someone who closed the app at that step).
+    final u = FirebaseService.currentUser;
+    if (u != null && (u.phoneNumber ?? '').isEmpty) {
+      Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(
+              builder: (_) => PhoneLinkScreen(next: () => const ConsentGate())));
+      return;
+    }
     final ok = await PrivacyService.hasValidConsent();
     if (!mounted) return;
     if (ok) {

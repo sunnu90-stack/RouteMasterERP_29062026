@@ -30,6 +30,11 @@ dependencies:
 
   # File & Media
   image_picker: ^1.0.7
+  # Already inside the app (used by pdf / plugins); listed so the app's own
+  # code can use them: image = shrink photos before upload, package_info_plus
+  # = this copy's signing key shown when OTP setup fails.
+  image: ^4.9.2
+  package_info_plus: ^9.0.1
   file_picker: ^11.0.2
   path_provider: ^2.1.5
 

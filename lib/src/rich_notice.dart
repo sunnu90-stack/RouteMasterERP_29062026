@@ -305,6 +305,7 @@ class NavGatiRoutes {
     }
     if (type == 'trip_stage') return 'khata';
     if (type == 'load_rejected') return 'postLoad';
+    if (type == 'daily_report') return 'gpsHub';
     return '';
   }
 
@@ -319,6 +320,13 @@ class NavGatiRoutes {
       var t = (data['type'] ?? '').toString();
       if (t.startsWith('admin_')) t = t.substring(6);
       m['kind'] = actionForType(t);
+    }
+    // GPS alerts and the daily GPS report (sent by tracking.js) open the
+    // GPS & Operations hub.
+    final from = (data['kind'] ?? '').toString();
+    if (m['kind']!.isEmpty &&
+        (from == 'navgati_alert' || from == 'navgati_report')) {
+      m['kind'] = 'gpsHub';
     }
     if (m['kind']!.isEmpty) return;
     if (_handler == null) {

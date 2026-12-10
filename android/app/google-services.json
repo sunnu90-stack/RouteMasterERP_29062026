@@ -12,7 +12,28 @@
           "package_name": "com.example.liquid_logistics"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "318775788354-dtr8qs6chtkf4b0lfa3ltegu8j679v37.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.liquid_logistics",
+            "certificate_hash": "7de0cddbfe9ee2e8a80f5337d932f619ec8a66cd"
+          }
+        },
+        {
+          "client_id": "318775788354-eulbsalbfbqit3n8q16tt72e6gqoen37.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.liquid_logistics",
+            "certificate_hash": "8abad9b2ae96190e088d7bdefb53d7886e5bcff5"
+          }
+        },
+        {
+          "client_id": "318775788354-5lk5f2ia0i7ft1aqjbag31j9te72c6no.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyCtszVk23oPXOOIncyXhkApLWiPkwaEt4g"
@@ -20,7 +41,19 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "318775788354-5lk5f2ia0i7ft1aqjbag31j9te72c6no.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "318775788354-19faoam6cnhci5mge3j7pck6hh373jq4.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.example.liquidLogistics"
+              }
+            }
+          ]
         }
       }
     },
@@ -31,7 +64,28 @@
           "package_name": "com.liquid_logistics"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "318775788354-8ovh284o2305hlr9dufpcajn69jp1m19.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.liquid_logistics",
+            "certificate_hash": "7de0cddbfe9ee2e8a80f5337d932f619ec8a66cd"
+          }
+        },
+        {
+          "client_id": "318775788354-u7eub759eqb1t23fshfsr5dtlo9n6hq0.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.liquid_logistics",
+            "certificate_hash": "8abad9b2ae96190e088d7bdefb53d7886e5bcff5"
+          }
+        },
+        {
+          "client_id": "318775788354-5lk5f2ia0i7ft1aqjbag31j9te72c6no.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyCtszVk23oPXOOIncyXhkApLWiPkwaEt4g"
@@ -39,7 +93,19 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "318775788354-5lk5f2ia0i7ft1aqjbag31j9te72c6no.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "318775788354-19faoam6cnhci5mge3j7pck6hh373jq4.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.example.liquidLogistics"
+              }
+            }
+          ]
         }
       }
     }

@@ -15,8 +15,11 @@ void main() async {
     await Firebase.initializeApp(
         options: DefaultFirebaseOptions.currentPlatform);
     // App Check: blocks stolen API keys from being used outside this real app.
+    // Test builds (flutter run in debug) can't pass Play Integrity, so they
+    // use App Check's debug provider (its token prints in the debug log).
     await FirebaseAppCheck.instance.activate(
-      androidProvider: AndroidProvider.playIntegrity,
+      androidProvider:
+          kDebugMode ? AndroidProvider.debug : AndroidProvider.playIntegrity,
     );
     await FirebaseService.init();
     debugPrint('OK Firebase ready - cloud sync active');

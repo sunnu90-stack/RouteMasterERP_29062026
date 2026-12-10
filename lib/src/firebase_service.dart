@@ -33,6 +33,9 @@ class FirebaseService {
     required Function(String verificationId) onCodeSent,
     required Function(String error) onError,
     bool resend = false,
+    // true = add this number to the account already signed in (Google
+    // sign-in) instead of signing in with it.
+    bool link = false,
   }) async {
     if (!_ready) {
       onError(
@@ -56,17 +59,45 @@ class FirebaseService {
           SmartAuth.instance.removeUserConsentApiListener();
           callbackFired = true;
           try {
-            await _auth.signInWithCredential(credential);
+            if (link) {
+              final err = await _linkPhoneCredential(credential);
+              if (err != null) {
+                onError(err);
+                return;
+              }
+            } else {
+              await _auth.signInWithCredential(credential);
+            }
             // Signal to login screen that auto-verification completed
             onCodeSent('AUTO_VERIFIED');
           } catch (_) {}
         },
         verificationFailed: (FirebaseAuthException e) {
-          SmartAuth.instance.removeUserConsentApiListener();
-          // Technical details go to the developer log only (adb logcat /
-          // flutter run). Users get a plain message.
           debugPrint('Phone auth failed [${e.code}]: ${e.message}');
-          onError(phoneAuthMessage(e.code));
+          // The phone's Play Integrity check failed (common for an APK that
+          // wasn't installed from the Play Store): try once more with
+          // Firebase's browser check (reCAPTCHA) before giving up.
+          if (_setupCodes.contains(e.code) && !_recaptchaTried && !kIsWeb) {
+            _recaptchaTried = true;
+            _auth
+                .setSettings(forceRecaptchaFlow: true)
+                .then((_) => sendOTP(
+                    phone: phone,
+                    onCodeSent: onCodeSent,
+                    onError: onError,
+                    resend: resend,
+                    link: link))
+                .catchError((Object _) {
+              SmartAuth.instance.removeUserConsentApiListener();
+              onError(phoneAuthMessage(e.code));
+            });
+            return;
+          }
+          SmartAuth.instance.removeUserConsentApiListener();
+          // Users get a plain message. For app-setup problems a short
+          // reference (error code + this copy's signing key) is added so
+          // NavGati support can tell at once which key Firebase is missing.
+          _failureText(e.code).then(onError);
         },
         codeSent: (String verificationId, int? resendToken) {
           _resendToken = resendToken ?? _resendToken;
@@ -91,6 +122,46 @@ class FirebaseService {
     }
   }
 
+  // Firebase errors that mean "this copy of the app isn't recognised"
+  // (signing key not registered, Play Integrity failed), not a user mistake.
+  static const _setupCodes = {
+    'app-not-authorized',
+    'missing-client-identifier',
+    'invalid-app-credential',
+    'missing-app-credential',
+    'internal-error',
+    'unknown',
+  };
+  static bool _recaptchaTried = false;
+
+  static Future<String> _failureText(String code) async {
+    final base = phoneAuthMessage(code);
+    if (!_setupCodes.contains(code)) return base;
+    final key = await appSigningKey();
+    return '$base\nRef: $code${key.isEmpty ? '' : ' · app key $key'}';
+  }
+
+  /// Short form of the certificate this installed copy is signed with,
+  /// e.g. "SHA-256 8D:6B:08:52…B5:44". Must match a fingerprint saved in
+  /// Firebase (Project settings → Android app com.liquid_logistics).
+  static Future<String> appSigningKey() async {
+    try {
+      if (kIsWeb || !Platform.isAndroid) return '';
+      final info = await PackageInfo.fromPlatform();
+      final hex = info.buildSignature
+          .replaceAll(RegExp(r'[^0-9A-Fa-f]'), '')
+          .toUpperCase();
+      if (hex.length != 40 && hex.length != 64) return '';
+      String pairs(String h) => [
+            for (var i = 0; i < h.length; i += 2) h.substring(i, i + 2)
+          ].join(':');
+      final kind = hex.length == 64 ? 'SHA-256' : 'SHA-1';
+      return '$kind ${pairs(hex.substring(0, 8))}…${pairs(hex.substring(hex.length - 4))}';
+    } catch (_) {
+      return '';
+    }
+  }
+
   /// What users see when phone login fails. Never shows setup or developer
   /// details; the real error code is in the developer log.
   static String phoneAuthMessage(String code) => switch (code) {
@@ -104,6 +175,43 @@ class FirebaseService {
           'No internet connection. Please connect and try again.',
         _ => "We couldn't send the OTP right now. Please try again in a minute.",
       };
+
+  /// Adds a verified mobile number to the signed-in account (Google
+  /// sign-in). Returns null when done, or a message for the user.
+  static Future<String?> linkPhoneOTP(
+      {required String verificationId, required String otp}) async {
+    if (verificationId == 'AUTO_VERIFIED') {
+      return (currentUser?.phoneNumber ?? '').isNotEmpty
+          ? null
+          : 'Please try again.';
+    }
+    return _linkPhoneCredential(PhoneAuthProvider.credential(
+        verificationId: verificationId, smsCode: otp.trim()));
+  }
+
+  static Future<String?> _linkPhoneCredential(AuthCredential cred) async {
+    final u = currentUser;
+    if (u == null) return 'Please sign in again.';
+    try {
+      await u.linkWithCredential(cred);
+      await u.reload();
+      return null;
+    } on FirebaseAuthException catch (e) {
+      debugPrint('Link phone failed [${e.code}]: ${e.message}');
+      return switch (e.code) {
+        'invalid-verification-code' =>
+          'Incorrect OTP. Please check the code and try again.',
+        'session-expired' || 'code-expired' =>
+          'This OTP has expired. Please ask for a new one.',
+        'credential-already-in-use' || 'account-exists-with-different-credential' =>
+          'This mobile number already has a NavGati account. Use "Sign in with a different account" and log in with this number\'s OTP.',
+        'provider-already-linked' => null,
+        _ => 'Could not add this number. Please try again.',
+      };
+    } catch (_) {
+      return 'Could not add this number. Please try again.';
+    }
+  }
 
   static Future<bool> verifyOTP(
       {required String verificationId, required String otp}) async {
@@ -836,9 +944,14 @@ class FirebaseService {
     if (kIsWeb) return null; // File upload not supported on web
     try {
       final file = File(localPath);
-      final ext = localPath.split('.').last;
       // Encrypt bytes on-device before they ever leave the phone (DPDP/H1).
-      final plain = await file.readAsBytes();
+      // Pictures are made smaller before encryption (PDFs stay as they are);
+      // a shrunk picture is saved as .jpg.
+      final plain = await SlimUpload.fileForUpload(file.path);
+      final ext = SlimUpload.isPicture(localPath) &&
+              SlimUpload.mimeOf(plain, '') == 'image/jpeg'
+          ? 'jpg'
+          : localPath.split('.').last;
       final encrypted = await AppCrypto.encryptBytes(plain);
       final ref = _storage.ref(
           '$_uid/$vehicleOrDriver/${docName.replaceAll(' ', '_')}.$ext.enc');
@@ -882,7 +995,8 @@ class FirebaseService {
     try {
       // Read image as base64
       if (kIsWeb) return result; // OCR not supported on web
-      final bytes = await File(imagePath).readAsBytes();
+      // Made smaller first: the text reads the same, the request is lighter.
+      final bytes = await SlimUpload.fileForUpload(imagePath);
       final b64 = base64Encode(bytes);
 
       // Call Google Cloud Vision API - TEXT_DETECTION

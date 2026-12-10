@@ -6888,8 +6888,8 @@ class _MainShellState extends ConsumerState<MainShell>
     }
     if (result == null || result.files.isEmpty) return;
     final picked = result.files.single;
-    final bytes = picked.bytes;
-    if (bytes == null) {
+    final raw = picked.bytes;
+    if (raw == null) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
           content: Text('Could not read that file. Please try again.'),
@@ -6897,8 +6897,11 @@ class _MainShellState extends ConsumerState<MainShell>
       return;
     }
     final ext = (picked.extension ?? '').toLowerCase();
+    // Photos are made smaller before the AI reads them (less data, faster).
+    final bytes =
+        kind == 'photo' ? await SlimUpload.forUpload(raw) : raw;
     final mimeType = kind == 'photo'
-        ? (ext == 'png' ? 'image/png' : 'image/jpeg')
+        ? SlimUpload.mimeOf(bytes, ext == 'png' ? 'image/png' : 'image/jpeg')
         : _audioMimeFromExt(ext);
 
     if (!mounted) return;
@@ -10680,11 +10683,7 @@ class _MainShellState extends ConsumerState<MainShell>
 
     try {
       if (method == DocUploadMethod.camera) {
-        final img = await ImagePicker().pickImage(
-            source: ImageSource.camera,
-            imageQuality: 95,
-            maxWidth: 2048,
-            maxHeight: 2048);
+        final img = await SlimUpload.pickDocPhoto(ImageSource.camera);
         if (img != null) {
           pickedPath = img.path;
           pickedName = img.name;
@@ -13268,12 +13267,7 @@ class _MainShellState extends ConsumerState<MainShell>
     Map<String, String> ocrData = {};
     try {
       if (method == DocUploadMethod.camera) {
-        final xfile = await ImagePicker().pickImage(
-            source: ImageSource.camera,
-            imageQuality: 95,
-            maxWidth: 2048,
-            maxHeight: 2048,
-            preferredCameraDevice: CameraDevice.rear);
+        final xfile = await SlimUpload.pickDocPhoto(ImageSource.camera);
         if (xfile != null) {
           pickedFile = xfile.name;
           pickedPath = xfile.path;
@@ -13585,8 +13579,8 @@ class _MainShellState extends ConsumerState<MainShell>
                       child: GestureDetector(
                           onTap: () async {
                             try {
-                              final img = await ImagePicker().pickImage(
-                                  source: ImageSource.camera, imageQuality: 90);
+                              final img = await SlimUpload.pickDocPhoto(
+                                  ImageSource.camera);
                               if (img != null) {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(
@@ -13840,9 +13834,8 @@ class _MainShellState extends ConsumerState<MainShell>
                               child: GestureDetector(
                                   onTap: () async {
                                     try {
-                                      final img = await ImagePicker().pickImage(
-                                          source: ImageSource.camera,
-                                          imageQuality: 90);
+                                      final img = await SlimUpload.pickDocPhoto(
+                                          ImageSource.camera);
                                       if (img != null) {
                                         ScaffoldMessenger.of(context)
                                             .showSnackBar(const SnackBar(
@@ -13918,9 +13911,8 @@ class _MainShellState extends ConsumerState<MainShell>
                               child: GestureDetector(
                                   onTap: () async {
                                     try {
-                                      final img = await ImagePicker().pickImage(
-                                          source: ImageSource.camera,
-                                          imageQuality: 90);
+                                      final img = await SlimUpload.pickDocPhoto(
+                                          ImageSource.camera);
                                       if (img != null) {
                                         ScaffoldMessenger.of(context)
                                             .showSnackBar(const SnackBar(
@@ -15017,8 +15009,7 @@ class _MainShellState extends ConsumerState<MainShell>
       Future<void> pickDoc(String type) async {
         String? p;
         try {
-          final img = await ImagePicker()
-              .pickImage(source: ImageSource.camera, imageQuality: 90);
+          final img = await SlimUpload.pickDocPhoto(ImageSource.camera);
           if (img != null) p = img.path;
         } catch (_) {}
         if (p == null) {

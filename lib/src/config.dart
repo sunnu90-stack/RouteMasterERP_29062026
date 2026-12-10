@@ -31,6 +31,11 @@ class AppConfig {
       String.fromEnvironment('GROQ_API_KEY', defaultValue: '');
   static const String sarvamApiKey =
       String.fromEnvironment('SARVAM_API_KEY', defaultValue: '');
+  // Google sign-in: the "Web client" ID from Google Cloud → Credentials
+  // (created when Google is enabled in Firebase Authentication). Put it in
+  // keys.json as GOOGLE_WEB_CLIENT_ID. Not a secret.
+  static const String googleWebClientId =
+      String.fromEnvironment('GOOGLE_WEB_CLIENT_ID', defaultValue: '');
   static const String openRouterApiKey =
       String.fromEnvironment('OPENROUTER_API_KEY', defaultValue: '');
   // NavGati AI server (Cloud Function "aiProxy"). When set, AI provider keys

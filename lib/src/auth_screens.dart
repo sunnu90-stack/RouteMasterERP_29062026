@@ -456,8 +456,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
 
   Future<void> _uploadDoc(String docName, Function(bool) onDone) async {
     try {
-      final img = await ImagePicker()
-          .pickImage(source: ImageSource.gallery, imageQuality: 85);
+      final img = await SlimUpload.pickDocPhoto(ImageSource.gallery);
       if (img != null) {
         onDone(true);
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -1132,11 +1131,15 @@ class _LoginScreenState extends State<LoginScreen>
       }
     }
     if (!mounted) return;
+    Widget next() => isNew ? const RegistrationScreen() : const ConsentGate();
+    // Google sign-in: a verified mobile number is required before going on.
+    final needsPhone =
+        (FirebaseService.currentUser?.phoneNumber ?? '').isEmpty;
     Navigator.pushReplacement(
         context,
         MaterialPageRoute(
             builder: (_) =>
-                isNew ? const RegistrationScreen() : const ConsentGate()));
+                needsPhone ? PhoneLinkScreen(next: next) : next()));
   }
 
   Future<void> _authenticateWithGoogle() async {
@@ -1151,7 +1154,10 @@ class _LoginScreenState extends State<LoginScreen>
       }
       final googleSignIn = GoogleSignIn.instance;
       if (!_googleSignInInitialized) {
-        await googleSignIn.initialize();
+        await googleSignIn.initialize(
+            serverClientId: AppConfig.googleWebClientId.isEmpty
+                ? null
+                : AppConfig.googleWebClientId);
         _googleSignInInitialized = true;
       }
       final account = await googleSignIn.authenticate();
