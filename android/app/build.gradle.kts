@@ -1,4 +1,6 @@
 import java.io.FileInputStream
+import java.security.KeyStore
+import java.security.MessageDigest
 import java.util.Properties
 
 plugins {
@@ -95,10 +97,10 @@ gradle.taskGraph.whenReady {
         if (!store.exists()) return ""
         for (type in listOf("PKCS12", "JKS")) {
             try {
-                val ks = java.security.KeyStore.getInstance(type)
+                val ks = KeyStore.getInstance(type)
                 FileInputStream(store).use { ks.load(it, pass) }
                 val cert = ks.getCertificate(alias) ?: continue
-                return java.security.MessageDigest.getInstance("SHA-256")
+                return MessageDigest.getInstance("SHA-256")
                     .digest(cert.encoded)
                     .joinToString(":") { "%02X".format(it) }
             } catch (e: Exception) {
