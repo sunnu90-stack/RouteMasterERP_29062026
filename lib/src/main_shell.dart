@@ -374,6 +374,9 @@ class _MainShellState extends ConsumerState<MainShell>
       case 'profile':
         _openProfile();
         break;
+      case 'market':
+        _openFleetMarket();
+        break;
       case 'inbox':
         Navigator.of(context).push(MaterialPageRoute(
             builder: (_) => RemoteControl.gate(
@@ -2162,6 +2165,19 @@ class _MainShellState extends ConsumerState<MainShell>
     if (exit == true) SystemNavigator.pop();
   }
 
+  // Fleet Market: buy and sell used trucks (fleet_market.dart).
+  void _openFleetMarket() {
+    if (_isDriver) return;
+    Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => RemoteControl.gate(
+            'fleetMarket',
+            () => FleetMarket(
+                fleet: fleet,
+                tier: subscription.tier.index,
+                companyName: userProfile.companyName,
+                address: userProfile.address))));
+  }
+
   Widget _profileLinkButton(IconData icon, String label, VoidCallback onTap) =>
       GestureDetector(
           onTap: onTap,
@@ -2683,6 +2699,9 @@ class _MainShellState extends ConsumerState<MainShell>
               )),
         ]),
       ),
+
+      // ── Fleet Market (used trucks) ──────────────────────────────
+      if (RemoteControl.on('fleetMarket')) FleetMarket.homeBanner(_openFleetMarket),
 
       // ── Overdue / Due Soon alert ──────────────────────────────
       if (overdue > 0 || dueSoon > 0)
@@ -14328,6 +14347,10 @@ class _MainShellState extends ConsumerState<MainShell>
                                                     if (mounted) setState(() {});
                                                     _save();
                                                   }))))),
+                            if (!_isDriver && RemoteControl.on('fleetMarket'))
+                              _profileLinkButton(Icons.storefront_rounded,
+                                  'Fleet Market (buy & sell trucks)',
+                                  _openFleetMarket),
                             if (!_isDriver)
                               _profileLinkButton(Icons.card_giftcard_rounded,
                                   'Codes & referral',

@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// NavGati / Routemaster — Firestore security rules  (v9: console-only admin, plan protection)
+// NavGati / Routemaster — Firestore security rules  (v10: + Fleet Market)
 // Merges the operations module (staff roles via custom claims) with the
 // DPDP hardening from Phases 1–2B (v6).
 // Every company's data lives under users/{ownerUid}/… and is readable only
@@ -300,6 +300,101 @@ service cloud.firestore {
     // ── Server-only (written by Cloud Functions) ─────────────────
     match /trackerIndex/{imei} { allow read, write: if false; }
     match /staffInvites/{phone} { allow read, write: if false; }
+
+    // ── Fleet Market (used trucks) ───────────────────────────────
+    // Ads: everyone signed in reads. Sellers write their own; review,
+    // featured, demo and counters are set by NavGati (console, Admin SDK).
+    // Others may only add one lead or one report.
+    match /marketAds/{adId} {
+      allow read: if signedIn();
+      allow create: if signedIn() &&
+        request.resource.data.get('sellerUid', '') == me() &&
+        request.resource.data.get('demo', false) == false &&
+        request.resource.data.get('review', '') == 'pending' &&
+        request.resource.data.get('status', '') == 'live' &&
+        request.resource.data.get('featured', false) == false &&
+        request.resource.data.get('leads', 0) == 0 &&
+        request.resource.data.get('reports', 0) == 0;
+      allow update: if signedIn() && (
+        (resource.data.get('sellerUid', '') == me() &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(
+            ['sellerUid', 'demo', 'featured', 'leads', 'reports', 'reviewNote',
+             'reviewedBy', 'reviewedAt', 'reservedChat', 'reservedUntil', 'createdAt']) &&
+          request.resource.data.get('status', '') in ['live', 'paused', 'sold', 'removed', 'reserved'] &&
+          (request.resource.data.get('status', '') != 'reserved' || resource.data.get('status', '') == 'reserved') &&
+          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['review']) ||
+            (resource.data.get('review', '') == 'fix' && request.resource.data.get('review', '') == 'pending'))) ||
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['leads']) &&
+          request.resource.data.get('leads', 0) == resource.data.get('leads', 0) + 1) ||
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reports']) &&
+          request.resource.data.get('reports', 0) == resource.data.get('reports', 0) + 1));
+      allow delete: if false;
+    }
+
+    // Chats: only the two people in it. Token status and unlocked phone
+    // numbers are set by NavGati; the buyer may only mark a token "pending".
+    function mkChatOk(d, adId) {
+      return d.get('parts', []) == [d.get('sellerUid', ''), d.get('buyerUid', '')] &&
+        d.get('sellerUid', '') == get(/databases/$(database)/documents/marketAds/$(adId)).data.get('sellerUid', '') &&
+        d.get('demo', false) == get(/databases/$(database)/documents/marketAds/$(adId)).data.get('demo', false) &&
+        d.get('tokenStatus', '') == '' && !('phones' in d);
+    }
+    match /marketChats/{chatId} {
+      // A chat that doesn't exist yet may be looked up (its id holds the
+      // buyer's own uid), so the app can check before starting one.
+      allow read: if signedIn() && (resource == null || me() in resource.data.get('parts', []));
+      allow create: if signedIn() &&
+        chatId == request.resource.data.get('adId', '') + '_' + request.resource.data.get('buyerUid', '') &&
+        (request.resource.data.get('buyerUid', '') == me() || request.resource.data.get('sellerUid', '') == me()) &&
+        request.resource.data.get('buyerUid', '') != request.resource.data.get('sellerUid', '') &&
+        mkChatOk(request.resource.data, request.resource.data.get('adId', ''));
+      allow update: if signedIn() && me() in resource.data.get('parts', []) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(
+          ['parts', 'sellerUid', 'buyerUid', 'adId', 'demo', 'phones', 'createdAt']) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['tokenStatus']) ||
+          (resource.data.get('buyerUid', '') == me() &&
+            resource.data.get('tokenStatus', '') in ['', 'rejected', 'refunded'] &&
+            request.resource.data.get('tokenStatus', '') == 'pending'));
+      allow delete: if false;
+      match /msgs/{msgId} {
+        allow read: if signedIn() &&
+          me() in get(/databases/$(database)/documents/marketChats/$(chatId)).data.get('parts', []);
+        allow create: if signedIn() && request.resource.data.get('from', '') == me() &&
+          me() in get(/databases/$(database)/documents/marketChats/$(chatId)).data.get('parts', []);
+        allow update, delete: if false;
+      }
+    }
+
+    // UPI token claims: the buyer adds one; NavGati confirms it.
+    match /marketTokens/{id} {
+      allow read: if signedIn() &&
+        (resource.data.get('buyerUid', '') == me() || resource.data.get('sellerUid', '') == me());
+      allow create: if signedIn() && request.resource.data.get('buyerUid', '') == me() &&
+        request.resource.data.get('status', '') == 'pending' &&
+        me() in get(/databases/$(database)/documents/marketChats/$(request.resource.data.get('chatId', '-'))).data.get('parts', []);
+      allow update, delete: if false;
+    }
+
+    // Service bookings, reports and "sold" notes: written by the user,
+    // handled in the console.
+    match /marketRequests/{id} {
+      allow read: if signedIn() && resource.data.get('uid', '') == me();
+      allow create: if signedIn() && request.resource.data.get('uid', '') == me() &&
+        request.resource.data.get('status', '') == 'open' &&
+        request.resource.data.get('kind', '') in ['inspection', 'transfer', 'report', 'sold'];
+      allow update, delete: if false;
+    }
+
+    // Wanted posts: everyone reads; the poster creates and closes.
+    match /marketWanted/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.get('uid', '') == me() &&
+        request.resource.data.get('status', '') == 'open' && request.resource.data.get('demo', false) == false;
+      allow update: if signedIn() && resource.data.get('uid', '') == me() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+        request.resource.data.get('status', '') in ['open', 'closed'];
+      allow delete: if false;
+    }
 
     // Everything else is closed.
     match /{document=**} {

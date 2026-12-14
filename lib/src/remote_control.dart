@@ -38,6 +38,7 @@ class RemoteControl {
     'notifications': 'Notifications Inbox',
     'driverMode': 'Driver Mode (driver login)',
     'gpsHub': 'GPS & Operations hub',
+    'fleetMarket': 'Fleet Market (used trucks)',
     'dispatch': 'Trip stages (dispatch → delivered)',
     'routeCalc': 'Route Auto-Calculator',
   };

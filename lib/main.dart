@@ -72,4 +72,5 @@ part 'src/trip_stages.dart';
 part 'src/rich_notice.dart';
 part 'src/slim_upload.dart';
 part 'src/phone_link.dart';
+part 'src/fleet_market.dart';
 part '_old_files/green_impact_screen.dart';

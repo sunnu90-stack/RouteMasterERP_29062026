@@ -306,6 +306,7 @@ class NavGatiRoutes {
     if (type == 'trip_stage') return 'khata';
     if (type == 'load_rejected') return 'postLoad';
     if (type == 'daily_report') return 'gpsHub';
+    if (type.startsWith('market_')) return 'market';
     return '';
   }
 
