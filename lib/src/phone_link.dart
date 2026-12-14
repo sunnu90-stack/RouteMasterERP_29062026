@@ -56,7 +56,7 @@ class _PhoneLinkScreenState extends State<PhoneLinkScreen>
   String get _ten => _phone.text.replaceAll(RegExp(r'\D'), '');
 
   Future<void> _send({bool resend = false}) async {
-    if (!RegExp(r'^[6-9]\d{9}$').hasMatch(_ten)) {
+    if (!await RemoteControl.validPhone(_ten)) {
       setState(() => _error = 'Enter your 10-digit mobile number.');
       return;
     }

@@ -307,6 +307,7 @@ class NavGatiRoutes {
     if (type == 'load_rejected') return 'postLoad';
     if (type == 'daily_report') return 'gpsHub';
     if (type.startsWith('market_')) return 'market';
+    if (type == 'doc_expiry') return 'documents';
     return '';
   }
 

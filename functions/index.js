@@ -366,6 +366,9 @@ exports.dailyRetentionCleanup = onRetentionSchedule({
         .where("at", "<", before(2)),
     renewalNotices: db.collection("renewalNotices")
         .where("at", "<", before(60)),
+    // Bhashini live translations re-used for 90 days.
+    translationCache: db.collection("translationCache")
+        .where("at", "<", before(90)),
   };
   const done = {};
   for (const [name, query] of Object.entries(jobs)) {
@@ -384,6 +387,16 @@ exports.dailyRetentionCleanup = onRetentionSchedule({
   } catch (e) {
     done.renewalReminders = "error";
     logger.error("Renewals failed", {error: String(e)});
+  }
+  // Vehicle document expiry reminders (30, 15, 7, 1 days before, on the
+  // day, and once after). Part of this nightly run, no extra scheduler.
+  try {
+    const ex = await runDocExpiryReminders();
+    done.docReminders = ex.sent;
+    done.docVehiclesScanned = ex.scanned;
+  } catch (e) {
+    done.docReminders = "error";
+    logger.error("Document reminders failed", {error: String(e)});
   }
   await db.collection("auditLog").add({
     action: "retention_cleanup",
@@ -816,6 +829,184 @@ exports.logDataRequest = onCall(LINK_OPTS, async (request) => {
 });
 
 // ── Plan renewals (called from the nightly clean-up job) ──
+// ── Vehicle document expiry reminders ─────────────────────────
+// Reads users/*/fleet (Fleet tab › each vehicle's Compliance Vault). One
+// message per company per night, listing every document that has just
+// entered a reminder band. Marks in renewalNotices (purged after 60 days)
+// stop the same band being sent twice.
+function docBand(days) {
+  if (days === null || days > 30 || days < -30) return null;
+  if (days < 0) return "expired";
+  if (days === 0) return "today";
+  if (days <= 1) return "1";
+  if (days <= 7) return "7";
+  if (days <= 15) return "15";
+  return "30";
+}
+function docLine(number, name, days, date) {
+  const when = days < 0 ? `expired ${-days} day${days === -1 ? "" : "s"} ago` :
+    days === 0 ? "expires today" : `expires in ${days} day${days === 1 ? "" : "s"}`;
+  return `${number} ${name}: ${when} (${date})`;
+}
+async function runDocExpiryReminders() {
+  const db = admin.firestore();
+  const snap = await db.collectionGroup("fleet").select("number", "docs").limit(20000).get();
+  const byUid = {};
+  for (const v of snap.docs) {
+    const parts = v.ref.path.split("/");
+    if (parts[0] !== "users" || parts.length !== 4) continue;
+    const uid = parts[1];
+    for (const d of (v.get("docs") || [])) {
+      if (!d || d.isUploaded !== true) continue;
+      const iso = planDate(d.expiryDate);
+      const days = daysUntil(iso);
+      const band = docBand(days);
+      if (!band) continue;
+      const key = crypto.createHash("sha1").update(`${v.id}|${d.name}|${iso}|${band}`).digest("hex").slice(0, 24);
+      (byUid[uid] = byUid[uid] || []).push({mark: `doc_${uid}_${key}`, days, line: docLine(String(v.get("number") || "Vehicle").toUpperCase(),
+        String(d.name || "Document"), days, d.expiryDate)});
+    }
+  }
+  let sent = 0;
+  for (const [uid, items] of Object.entries(byUid)) {
+    const marks = await db.getAll(...items.map((i) => db.collection("renewalNotices").doc(i.mark)));
+    const fresh = items.filter((_, i) => !marks[i].exists);
+    if (!fresh.length) continue;
+    fresh.sort((a, b) => a.days - b.days);
+    const expired = fresh.filter((i) => i.days < 0).length;
+    const title = expired ? `${expired} vehicle document${expired === 1 ? "" : "s"} expired` :
+      `${fresh.length} vehicle document${fresh.length === 1 ? "" : "s"} expiring soon`;
+    const body = fresh.slice(0, 6).map((i) => i.line).join("\n") + (fresh.length > 6 ? `\n+${fresh.length - 6} more in Fleet` : "");
+    await notifyUser(uid, title, body, "doc_expiry");
+    const batch = db.batch();
+    fresh.forEach((i) => batch.set(db.collection("renewalNotices").doc(i.mark), {uid, kind: "doc_expiry",
+      at: admin.firestore.FieldValue.serverTimestamp()}));
+    await batch.commit();
+    sent += fresh.length;
+  }
+  return {sent, scanned: snap.size};
+}
+
+// ── Challan check from the app (Fleet tab and Fleet Market) ────
+// Uses the Surepass challan API when it is switched on in RouteMaster
+// Admin › Document checks; otherwise tells the app to open Parivahan.
+// Fleet Market buyers never get the seller's full vehicle number.
+exports.checkChallan = onCall(VERIFY_OPTS, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in again.");
+  const db = admin.firestore();
+  const uid = request.auth.uid;
+  const owner = (request.auth.token && request.auth.token.ownerUid) || uid;
+  const vehicleId = String((request.data && request.data.vehicleId) || "");
+  const adId = String((request.data && request.data.adId) || "");
+  const safe = /^[A-Za-z0-9_-]{1,160}$/;
+  let number = "";
+  let own = true;
+  if (vehicleId) {
+    if (!safe.test(vehicleId)) throw new HttpsError("invalid-argument", "Unknown vehicle.");
+    const v = await db.collection("users").doc(owner).collection("fleet").doc(vehicleId).get();
+    number = v.exists ? String(v.get("number") || "") : "";
+  } else if (adId) {
+    if (!safe.test(adId)) throw new HttpsError("invalid-argument", "Unknown ad.");
+    const ad = await db.collection("marketAds").doc(adId).get();
+    if (!ad.exists) throw new HttpsError("not-found", "This ad no longer exists.");
+    if (ad.get("demo") === true) return {available: false, reason: "demo"};
+    own = ad.get("sellerUid") === owner;
+    const seller = String(ad.get("sellerUid") || "");
+    const asset = String(ad.get("assetId") || "");
+    if (seller && asset && safe.test(asset)) {
+      const v = await db.collection("users").doc(seller).collection("fleet").doc(asset).get();
+      number = v.exists ? String(v.get("number") || "") : "";
+    }
+    if (!number) return {available: false, reason: "no_vehicle"};
+  } else {
+    throw new HttpsError("invalid-argument", "Pick a vehicle.");
+  }
+  if (!number) return {available: false, reason: "no_number"};
+  const shown = own ? number.toUpperCase() : "";
+  // At most 20 challan checks per user per day.
+  const dayRef = db.collection("verifyRate").doc(`challan_${uid}_${todayIst()}`);
+  await db.runTransaction(async (tx) => {
+    const d = await tx.get(dayRef);
+    const n = d.exists ? d.get("n") || 0 : 0;
+    if (n >= 20) throw new HttpsError("resource-exhausted", "Too many challan checks today. Try tomorrow.");
+    tx.set(dayRef, {n: n + 1, uid, at: admin.firestore.FieldValue.serverTimestamp()});
+  });
+  try {
+    const out = await verifier().lookup("challan", {number});
+    const s = out.summary || {};
+    return {available: true, found: out.found, number: shown, message: out.message || "",
+      count: s.count || 0, pendingCount: s.pendingCount || 0, pendingAmount: s.pendingAmount || 0,
+      items: s.items || [], checkedAt: out.checkedAt || "", fromCache: !!out.fromCache};
+  } catch (e) {
+    if (e instanceof VerifyError) {
+      if (e.code === "invalid") throw new HttpsError("invalid-argument", e.message);
+      return {available: false, reason: e.code, number: shown};
+    }
+    logger.error("Challan check failed", {error: String(e)});
+    return {available: false, reason: "error", number: shown};
+  }
+});
+
+// ── Bhashini: live translation (+ speech) for the app ───────────
+// Keys: secrets BHASHINI_USER_ID and BHASHINI_ULCA_KEY ("NOT_SET" = off).
+// Translations are cached in translationCache for 90 days, so the same
+// line is paid for / waited on only once. 300 calls per user per day.
+const bhashiniUser = defineSecret("BHASHINI_USER_ID");
+const bhashiniKey = defineSecret("BHASHINI_ULCA_KEY");
+const {createBhashini, BhashiniError, LANGS: BH_LANGS} = require("./bhashini");
+let bhashiniInstance = null;
+function bhashini() {
+  if (!bhashiniInstance) {
+    bhashiniInstance = createBhashini({getUserId: () => bhashiniUser.value(), getApiKey: () => bhashiniKey.value()});
+  }
+  return bhashiniInstance;
+}
+exports.bhashini = onCall({region: "asia-south1", secrets: [bhashiniUser, bhashiniKey], maxInstances: 3,
+  memory: "256MiB", timeoutSeconds: 90}, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in again.");
+  const db = admin.firestore();
+  const b = request.data || {};
+  const task = String(b.task || "translate");
+  const target = String(b.target || b.lang || "");
+  if (!BH_LANGS.includes(target)) throw new HttpsError("invalid-argument", "Language not supported.");
+  if (!bhashini().connected()) return {available: false};
+  const dayRef = db.collection("verifyRate").doc(`bh_${request.auth.uid}_${todayIst()}`);
+  await db.runTransaction(async (tx) => {
+    const d = await tx.get(dayRef);
+    const n = d.exists ? d.get("n") || 0 : 0;
+    if (n >= 300) throw new HttpsError("resource-exhausted", "Too many translations today. Try tomorrow.");
+    tx.set(dayRef, {n: n + 1, uid: request.auth.uid, at: admin.firestore.FieldValue.serverTimestamp()});
+  });
+  try {
+    if (task === "translate") {
+      const source = BH_LANGS.includes(String(b.source)) ? String(b.source) : "en";
+      const texts = (Array.isArray(b.texts) ? b.texts : []).slice(0, 25).map((x) => String(x || "").slice(0, 600));
+      const keys = texts.map((x) => crypto.createHash("sha1").update(`${source}>${target}:${x}`).digest("hex"));
+      const hits = keys.length ? await db.getAll(...keys.map((k) => db.collection("translationCache").doc(k))) : [];
+      const out = hits.map((h) => (h.exists ? h.get("t") : null));
+      const miss = out.map((v, i) => (v == null ? i : -1)).filter((i) => i >= 0);
+      if (miss.length) {
+        const got = await bhashini().translate(miss.map((i) => texts[i]), target, source);
+        const batch = db.batch();
+        miss.forEach((i, k) => {
+          out[i] = got[k];
+          batch.set(db.collection("translationCache").doc(keys[i]), {t: got[k], at: admin.firestore.FieldValue.serverTimestamp()});
+        });
+        await batch.commit();
+      }
+      return {available: true, texts: out};
+    }
+    if (task === "tts") return {available: true, audio: await bhashini().tts(String(b.text || ""), target)};
+    if (task === "asr") return {available: true, text: await bhashini().asr(String(b.audio || ""), target)};
+    throw new HttpsError("invalid-argument", "Unknown task.");
+  } catch (e) {
+    if (e instanceof HttpsError) throw e;
+    if (e instanceof BhashiniError) return {available: false, reason: e.code, message: e.message};
+    logger.error("Bhashini failed", {error: String(e)});
+    return {available: false, reason: "error"};
+  }
+});
+
 async function runRenewals() {
   const db = admin.firestore();
   const snap = await db.collection("users").where("subscription.tier", ">", 0).limit(5000).get();

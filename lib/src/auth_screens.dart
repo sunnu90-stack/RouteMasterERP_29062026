@@ -1005,7 +1005,7 @@ class _LoginScreenState extends State<LoginScreen>
     final digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
     final ten =
         digits.length > 10 ? digits.substring(digits.length - 10) : digits;
-    if (ten.length != 10 || !RegExp(r'^[6-9]\d{9}$').hasMatch(ten)) {
+    if (ten.length != 10 || !await RemoteControl.validPhone(ten)) {
       setState(() => _errorMsg = 'Enter a valid 10-digit Indian mobile number');
       return;
     }

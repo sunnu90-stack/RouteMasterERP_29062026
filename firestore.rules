@@ -301,6 +301,17 @@ service cloud.firestore {
     match /trackerIndex/{imei} { allow read, write: if false; }
     match /staffInvites/{phone} { allow read, write: if false; }
 
+    // App screen translations (RouteMaster Admin › App languages). Read
+    // before sign-in too (the login screen is translated).
+    match /i18n/{lang} {
+      allow read: if true;
+      allow write: if false;
+      match /parts/{part} {
+        allow read: if true;
+        allow write: if false;
+      }
+    }
+
     // ── Fleet Market (used trucks) ───────────────────────────────
     // Ads: everyone signed in reads. Sellers write their own; review,
     // featured, demo and counters are set by NavGati (console, Admin SDK).

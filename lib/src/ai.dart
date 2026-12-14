@@ -1154,7 +1154,8 @@ $recentTrips
 2. Commercial tankers/trucks in India get 3–5 km/L. If you see >8 km/L it is a data error — flag it.
 3. Be specific: name vehicles, parties, and routes from the data.
 4. Answers should be actionable. Tell the owner exactly what to do.
-5. Use ₹ for rupees. Keep answers under 200 words unless a detailed list is asked.''';
+5. Use ₹ for rupees. Keep answers under 200 words unless a detailed list is asked.
+6. ${_replyLanguageRule()}''';
 
     // ── 2. Build messages for Gemini ────────────────────────────
     final geminiMessages = <Map<String, dynamic>>[];
@@ -1198,9 +1199,10 @@ $recentTrips
         'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent',
         'https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest:generateContent',
       ];
-      // 0 means no provider has returned an HTTP response yet. It must not
-      // be shown to the user as if it were a real service status.
-      http.Response response = http.Response('{}', 0);
+      // Placeholder until a provider answers. The http package refuses
+      // status codes below 100 (that ArgumentError stopped every AI call),
+      // so 599 ("no answer yet") is used instead.
+      http.Response response = http.Response('{}', 599);
 
       // ── Try Gemini models in order ────────────────────────────
       if (hasKey(AppConfig.geminiApiKey)) {
@@ -1440,6 +1442,17 @@ $recentTrips
           fleet: fleet,
           reason: 'AI request error (${e.runtimeType})');
     }
+  }
+
+  /// The app language the user picked (Profile › Language). The copilot
+  /// answers in it; names, numbers and vehicle numbers stay as they are.
+  static String _replyLanguageRule() {
+    const names = {'hi': 'Hindi', 'gu': 'Gujarati', 'mr': 'Marathi', 'pa': 'Punjabi',
+      'ta': 'Tamil', 'te': 'Telugu', 'kn': 'Kannada', 'bn': 'Bengali'};
+    final lang = names[appLocale.value.languageCode];
+    return lang == null
+        ? 'Reply in English, or in the language the user writes in.'
+        : 'Reply in $lang (in its own script), unless the user writes in another language. Keep party names, vehicle numbers and amounts exactly as given.';
   }
 
   static String lastCaptureError = ''; // set on failure so UI can show why
@@ -1830,9 +1843,12 @@ class _AiControlTowerScreenState extends State<AiControlTowerScreen>
     // Keep last 10 exchanges (20 messages) to stay within context
     if (_history.length > 20) _history.removeRange(0, _history.length - 20);
 
+    // Bhashini: if the answer came back in English (e.g. local analysis),
+    // translate it into the app language.
+    final shown = await AppI18n.live(answer);
     if (!mounted) return;
     setState(() {
-      final msg = AiCopilotMessage(role: 'ai', text: answer);
+      final msg = AiCopilotMessage(role: 'ai', text: shown);
       _chat.add(msg);
       _persistentChat.add(msg); // persist for next time screen opens
       // Keep persistent chat to last 40 messages

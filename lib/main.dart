@@ -20,6 +20,8 @@ import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+// Flutter's own Text, used by src/i18n.dart (this app's Text translates).
+import 'package:flutter/widgets.dart' as fw show Text;
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geocoding/geocoding.dart';
@@ -73,4 +75,6 @@ part 'src/rich_notice.dart';
 part 'src/slim_upload.dart';
 part 'src/phone_link.dart';
 part 'src/fleet_market.dart';
+part 'src/challan_check.dart';
+part 'src/i18n.dart';
 part '_old_files/green_impact_screen.dart';

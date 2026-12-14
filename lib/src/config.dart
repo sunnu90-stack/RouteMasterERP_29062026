@@ -98,6 +98,8 @@ class AppConfig {
     'pa': 'ਪੰਜਾਬੀ (Punjabi)',
     'ta': 'தமிழ் (Tamil)',
     'te': 'తెలుగు (Telugu)',
+    'kn': 'ಕನ್ನಡ (Kannada)',
+    'bn': 'বাংলা (Bengali)',
   };
   static bool validatePin(String p) => p == _adminPin;
   static bool get hasGoogleMaps =>

@@ -2703,6 +2703,22 @@ class _MainShellState extends ConsumerState<MainShell>
       // ── Fleet Market (used trucks) ──────────────────────────────
       if (RemoteControl.on('fleetMarket')) FleetMarket.homeBanner(_openFleetMarket),
 
+      // ── Vehicle documents expiring + challan check ──────────────
+      if (!_isDriver && fleet.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+          child: Column(children: [
+            _expiringDocsCard(),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                  onPressed: _pickVehicleForChallan,
+                  icon: const Icon(Icons.receipt_long_rounded, size: 18),
+                  label: const Text("Check challans on my vehicles")),
+            ),
+          ]),
+        ),
+
       // ── Overdue / Due Soon alert ──────────────────────────────
       if (overdue > 0 || dueSoon > 0)
         GestureDetector(
@@ -10263,6 +10279,86 @@ class _MainShellState extends ConsumerState<MainShell>
   // Helper for TextDecoration in forms (avoiding typo)
 
   //
+  // Documents that expire within 30 days (or already have), all vehicles.
+  // Reminders are also sent 30, 15, 7 and 1 day(s) before by the backend.
+  Widget _expiringDocsCard() {
+    final due = DocExpiry.dueSoon(fleet);
+    if (due.isEmpty) return const SizedBox.shrink();
+    final expired = due.where((x) => x.$3 < 0).length;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+          color: expired > 0 ? const Color(0xFFFEF2F2) : const Color(0xFFFFFBEB),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+              color: expired > 0 ? const Color(0xFFFECACA) : const Color(0xFFFDE68A))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(Icons.event_busy_rounded,
+              color: expired > 0 ? const Color(0xFFB91C1C) : const Color(0xFF92400E)),
+          const SizedBox(width: 8),
+          Expanded(
+              child: Text(
+                  expired > 0
+                      ? "$expired expired · ${due.length - expired} due within 30 days"
+                      : "${due.length} document${due.length == 1 ? '' : 's'} expiring within 30 days",
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w900, fontSize: 14, color: Color(0xFF0F172A)))),
+        ]),
+        const SizedBox(height: 8),
+        for (final (a, d, left) in due.take(8))
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Row(children: [
+              Expanded(
+                  child: Text("${a.number} · ${d.name}",
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w700, fontSize: 12.5, color: Color(0xFF0F172A)))),
+              Text(d.expiryDate, style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B))),
+              const SizedBox(width: 6),
+              DocExpiry.chip(left),
+            ]),
+          ),
+        if (due.length > 8)
+          Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text("+${due.length - 8} more below",
+                  style: const TextStyle(fontSize: 11.5, color: Color(0xFF64748B)))),
+        const SizedBox(height: 6),
+        const Text("You also get a reminder 30, 15, 7 and 1 day(s) before each date.",
+            style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+      ]),
+    );
+  }
+
+  Future<void> _pickVehicleForChallan() async {
+    if (fleet.length == 1) {
+      return ChallanCheck.show(context, vehicleNo: fleet.first.number, vehicleId: fleet.first.id);
+    }
+    final a = await showModalBottomSheet<Asset>(
+        context: context,
+        isScrollControlled: true,
+        builder: (s) => SafeArea(
+            child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: MediaQuery.of(s).size.height * 0.7),
+                child: ListView(shrinkWrap: true, children: [
+                  const Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Text("Check challans for which vehicle?",
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800))),
+                  for (final v in fleet)
+                    ListTile(
+                        leading: const Icon(Icons.local_shipping_rounded),
+                        title: Text(v.number),
+                        subtitle: Text(v.type),
+                        onTap: () => Navigator.pop(s, v)),
+                ]))));
+    if (a != null && mounted) await ChallanCheck.show(context, vehicleNo: a.number, vehicleId: a.id);
+  }
+
   Widget _buildFleet() =>
       ListView(padding: const EdgeInsets.all(16), children: [
         Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
@@ -10282,6 +10378,7 @@ class _MainShellState extends ConsumerState<MainShell>
                   style: TextStyle(color: Color(0xFF0F172A), fontSize: 12)))
         ]),
         const SizedBox(height: 20),
+        _expiringDocsCard(),
         ...fleet.map((a) => Container(
             margin: const EdgeInsets.only(bottom: 16),
             decoration: BoxDecoration(
@@ -10320,6 +10417,8 @@ class _MainShellState extends ConsumerState<MainShell>
                               ? a.payload.substring(0, 6)
                               : a.payload,
                           const Color(0xFF0EA5E9)),
+                      if ((DocExpiry.soonest(a) ?? 999) <= 30)
+                        DocExpiry.chip(DocExpiry.soonest(a)),
                     ]),
                     trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                       GestureDetector(
@@ -10385,6 +10484,15 @@ class _MainShellState extends ConsumerState<MainShell>
                           child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: OutlinedButton.icon(
+                                      onPressed: () => ChallanCheck.show(context,
+                                          vehicleNo: a.number, vehicleId: a.id),
+                                      icon: const Icon(Icons.receipt_long_rounded, size: 18),
+                                      label: const Text("Check challans")),
+                                ),
+                                const SizedBox(height: 14),
                                 // Compliance vault
                                 Row(
                                     mainAxisAlignment:
@@ -10440,15 +10548,29 @@ class _MainShellState extends ConsumerState<MainShell>
                                                         fontWeight:
                                                             FontWeight.bold,
                                                         fontSize: 13)),
-                                                Text(
-                                                    d.isUploaded
-                                                        ? "Expires: ${d.expiryDate}"
-                                                        : "Not Uploaded",
-                                                    style: TextStyle(
-                                                        fontSize: 11,
-                                                        color: d.isUploaded
-                                                            ? Colors.grey
-                                                            : Colors.orange))
+                                                Wrap(
+                                                    spacing: 6,
+                                                    runSpacing: 3,
+                                                    crossAxisAlignment:
+                                                        WrapCrossAlignment.center,
+                                                    children: [
+                                                      Text(
+                                                          d.isUploaded
+                                                              ? "Expires: ${d.expiryDate}"
+                                                              : "Not Uploaded",
+                                                          style: TextStyle(
+                                                              fontSize: 11,
+                                                              color: d.isUploaded
+                                                                  ? Colors.grey
+                                                                  : Colors.orange)),
+                                                      if (d.isUploaded &&
+                                                          DocExpiry.daysLeft(
+                                                                  d.expiryDate) !=
+                                                              null)
+                                                        DocExpiry.chip(
+                                                            DocExpiry.daysLeft(
+                                                                d.expiryDate)),
+                                                    ])
                                               ])),
                                           Row(children: [
                                             if (d.isUploaded &&

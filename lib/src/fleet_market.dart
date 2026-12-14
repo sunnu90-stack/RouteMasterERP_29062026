@@ -1341,6 +1341,9 @@ class _MarketAdScreenState extends State<MarketAdScreen> with SingleTickerProvid
           const SizedBox(width: 8),
           Expanded(child: _mkButton('Inspection', busy ? null : _inspection, primary: false, icon: Icons.verified_outlined)),
         ]),
+        const SizedBox(height: 8),
+        _mkButton('Check challans on this truck', () => ChallanCheck.show(context, adId: ad.id),
+            primary: false, icon: Icons.receipt_long_rounded),
         if (est == null) ...[
           const SizedBox(height: 8),
           _mkButton('RC transfer service (${_mkMoney(cfg.transferFeeSame)})', busy ? null : () => _transfer(null),
@@ -1996,6 +1999,9 @@ class _MkMyAdsState extends State<_MkMyAds> {
               onPressed: () => Navigator.of(context)
                   .push(MaterialPageRoute(builder: (_) => MarketAdScreen(ad: a, host: widget.host))),
               child: const Text('View')),
+          OutlinedButton(
+              onPressed: () => ChallanCheck.show(context, adId: a.id, vehicleId: a.assetId),
+              child: const Text('Challans')),
           if (a.status != 'reserved')
             TextButton(
                 onPressed: () async {

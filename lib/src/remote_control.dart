@@ -110,6 +110,23 @@ class RemoteControl {
 
   static void _changed() => _onChange?.call();
 
+  /// True for a real Indian mobile number (starts with 6-9), or for a test
+  /// number the team listed in RouteMaster Admin › App control › Test phone
+  /// numbers (appConfig/testing). Those must also be added in Firebase ›
+  /// Authentication › Phone › "Phone numbers for testing" (no SMS is sent).
+  /// The list is read only when a number fails the normal check.
+  static Future<bool> validPhone(String ten) async {
+    if (RegExp(r'^[6-9]\d{9}$').hasMatch(ten)) return true;
+    if (!RegExp(r'^\d{10}$').hasMatch(ten)) return false;
+    try {
+      final d = await FirebaseFirestore.instance.collection('appConfig').doc('testing').get();
+      final list = d.data()?['phones'];
+      return list is List && list.map((e) => e.toString()).contains(ten);
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// True unless the dashboard switched [feature] off (for everyone or for
   /// this company).
   static bool on(String feature) =>

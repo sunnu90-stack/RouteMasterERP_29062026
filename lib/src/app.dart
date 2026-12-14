@@ -71,6 +71,8 @@ void main() async {
     'bn': const Locale('bn'),
   };
   appLocale.value = localeMap[savedLang] ?? const Locale('en');
+  // Screen translations (Bhashini, from RouteMaster Admin › App languages).
+  await AppI18n.init();
   runApp(const ProviderScope(child: RouteMasterApp()));
 }
 
@@ -108,7 +110,7 @@ class RouteMasterApp extends ConsumerWidget {
         themeMode: ThemeHelper.themeMode(activeTheme),
         builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
           value: ThemeHelper.systemOverlayFor(activeTheme),
-          child: child ?? const SizedBox.shrink(),
+          child: AppI18nScope(child: child ?? const SizedBox.shrink()),
         ),
         home: const SplashScreen(),
         debugShowCheckedModeBanner: false,
