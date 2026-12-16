@@ -126,6 +126,31 @@ class AiCopilotMessage {
 // The server checks the user is signed in, adds the key and forwards the
 // request. Without a proxy URL it calls the provider directly (old way).
 // ══════════════════════════════════════════════════════════════════
+/// Gemini call with "thinking" switched off. Newer Gemini models spend part
+/// of maxOutputTokens on hidden thinking; with a small limit nothing was
+/// left for the answer, so the reply came back empty. If a model refuses
+/// the thinking setting (HTTP 400), the same call is sent once without it.
+Future<http.Response> geminiPost(String modelUrl, List<Map<String, dynamic>> contents,
+    {int maxTokens = 2048, double temperature = 0.4}) async {
+  Map<String, dynamic> body(bool noThinking) => {
+        'contents': contents,
+        'generationConfig': {
+          'maxOutputTokens': maxTokens,
+          'temperature': temperature,
+          if (noThinking) 'thinkingConfig': {'thinkingBudget': 0},
+        },
+      };
+  final headers = {
+    'Content-Type': 'application/json',
+    'x-goog-api-key': AppConfig.geminiApiKey.trim(),
+  };
+  var r = await aiHttpPost(Uri.parse(modelUrl), headers: headers, body: jsonEncode(body(true)));
+  if (r.statusCode == 400) {
+    r = await aiHttpPost(Uri.parse(modelUrl), headers: headers, body: jsonEncode(body(false)));
+  }
+  return r;
+}
+
 Future<http.Response> aiHttpPost(Uri url,
     {Map<String, String>? headers, Object? body}) async {
   final proxy = AppConfig.aiProxyUrl.trim();
@@ -990,8 +1015,18 @@ class AiEngine {
     final first = choices.first;
     if (first is! Map) return null;
     final msg = first['message'];
+    String clean(String s) => s
+        .replaceAll(RegExp(r'<think>[\s\S]*?</think>', caseSensitive: false), '')
+        .replaceAll(RegExp(r'^[\s\S]*</think>', caseSensitive: false), '')
+        .trim();
     if (msg is Map && msg['content'] is String) {
-      final s = (msg['content'] as String).trim();
+      final s = clean(msg['content'] as String);
+      if (s.isNotEmpty) return s;
+    }
+    if (msg is Map && msg['content'] is List) {
+      final s = clean((msg['content'] as List)
+          .map((p) => p is Map && p['text'] is String ? p['text'] as String : '')
+          .join());
       if (s.isNotEmpty) return s;
     }
     final text = first['text'];
@@ -1000,6 +1035,13 @@ class AiEngine {
   }
 
   static String lastCopilotDiagnostics = 'AI has not been called yet.';
+
+  /// Provider details go to RouteMaster Admin › App insights (for the
+  /// NavGati team), never on users' screens.
+  static void _reportAiFailure() {
+    NavGatiLink.reportError(Exception('AI copilot fallback: $lastCopilotDiagnostics'), null, 'ai')
+        .ignore();
+  }
 
   // ── Copilot – Gemini with configured live-provider fallbacks ──
   /// Builds a rich context string from live fleet data, sends it to
@@ -1209,17 +1251,8 @@ $recentTrips
         for (final modelUrl in geminiModels) {
           final modelName = modelUrl.split('/').last.split(':').first;
           try {
-            response = await aiHttpPost(
-              Uri.parse(modelUrl),
-              headers: {
-                'Content-Type': 'application/json',
-                'x-goog-api-key': AppConfig.geminiApiKey.trim(),
-              },
-              body: jsonEncode({
-                'contents': geminiMessages,
-                'generationConfig': {'maxOutputTokens': 800, 'temperature': 0.4}
-              }),
-            ).timeout(const Duration(seconds: 20));
+            response = await geminiPost(modelUrl, geminiMessages)
+                .timeout(const Duration(seconds: 30));
             debugPrint('Gemini ($modelName) → ${response.statusCode}');
             if (response.statusCode == 200) {
               final text = _extractGeminiText(response.body);
@@ -1283,7 +1316,7 @@ $recentTrips
               body: jsonEncode({
                 'model': 'openai/gpt-oss-20b',
                 'messages': oaiMessages,
-                'max_completion_tokens': 800,
+                'max_completion_tokens': 2048,
               }),
             ).timeout(const Duration(seconds: 20));
             debugPrint('Groq → ${response.statusCode}');
@@ -1325,9 +1358,8 @@ $recentTrips
               body: jsonEncode({
                 'model': 'sarvam-105b',
                 'messages': oaiMessages,
-                'max_tokens': 500,
+                'max_tokens': 2048,
                 'temperature': 0.3,
-                'stop': ['પણ પણ', 'par par', 'but but', '\n\n\n'],
               }),
             ).timeout(const Duration(seconds: 25));
             debugPrint('Sarvam AI → ${response.statusCode}');
@@ -1365,9 +1397,11 @@ $recentTrips
                 'model':
                     'openrouter/auto', // auto-selects best model for each request
                 'messages': oaiMessages,
-                'max_tokens': 800,
+                'max_tokens': 2048,
                 'temperature': 0.4,
-                'route': 'fallback', // fallback to next best if auto pick fails
+                // Reasoning models: keep their hidden reasoning out of the
+                // answer and leave tokens for the reply itself.
+                'reasoning': {'exclude': true},
               }),
             ).timeout(const Duration(seconds: 25));
             debugPrint('OpenRouter auto → ${response.statusCode}');
@@ -1416,6 +1450,7 @@ $recentTrips
       await AiUsageGuard.refund(tokenCost);
       updateDiagnostics(
           'No live provider returned a usable response; local analysis is active.');
+      _reportAiFailure();
       return _localCopilotAnswer(
           question: question,
           ledgers: ledgers,
@@ -1470,8 +1505,7 @@ $recentTrips
     final geminiKey = AppConfig.geminiApiKey.trim();
     if (AppConfig.aiProxyUrl.trim().isEmpty &&
         (geminiKey.isEmpty || geminiKey.startsWith('PASTE_'))) {
-      lastCaptureError = 'LR and WhatsApp note reading needs a Gemini API key. '
-          'Add GEMINI_API_KEY to the repository-root keys.json and rebuild.';
+      lastCaptureError = "Reading photos isn't available right now.";
       return null;
     }
 
@@ -1521,33 +1555,21 @@ Rules:
 
     for (final modelUrl in geminiModels) {
       try {
-        final response = await aiHttpPost(
-          Uri.parse(modelUrl),
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': geminiKey,
-          },
-          body: jsonEncode({
-            'contents': [
+        final response = await geminiPost(modelUrl, [
+          {
+            'role': 'user',
+            'parts': [
+              {'text': prompt},
               {
-                'role': 'user',
-                'parts': [
-                  {'text': prompt},
-                  {
-                    'inline_data': {
-                      'mime_type': mimeType,
-                      'data': base64Data,
-                    }
-                  },
-                ],
-              }
+                'inline_data': {
+                  'mime_type': mimeType,
+                  'data': base64Data,
+                }
+              },
             ],
-            'generationConfig': {
-              'maxOutputTokens': 500,
-              'temperature': 0.2,
-            },
-          }),
-        ).timeout(const Duration(seconds: 45));
+          }
+        ], maxTokens: 2048, temperature: 0.2)
+            .timeout(const Duration(seconds: 50));
         debugPrint('extractTripFromFile ($modelUrl) -> ${response.statusCode}');
         lastStatus = response.statusCode;
         if (response.body.isNotEmpty) {
@@ -1557,13 +1579,9 @@ Rules:
         }
         if (response.statusCode != 200) continue;
 
-        final data = jsonDecode(response.body) as Map<String, dynamic>;
-        String text = data['candidates']?[0]?['content']?['parts']?[0]?['text']
-                as String? ??
-            '';
+        String text = _extractGeminiText(response.body) ?? '';
         if (text.isEmpty) {
-          lastCaptureError = 'AI connected (200) but returned no text — '
-              'the photo may be too blurry or dark to read.';
+          lastCaptureError = 'The photo may be too blurry or dark to read.';
           continue;
         }
 
@@ -1576,9 +1594,7 @@ Rules:
         final jsonStart = text.indexOf('{');
         final jsonEnd = text.lastIndexOf('}');
         if (jsonStart == -1 || jsonEnd == -1 || jsonEnd < jsonStart) {
-          lastCaptureError =
-              'AI read the image but did not return usable data. '
-              'It said: ${text.length > 120 ? text.substring(0, 120) : text}';
+          lastCaptureError = "Couldn't find trip details in that file.";
           continue;
         }
         text = text.substring(jsonStart, jsonEnd + 1);
@@ -1587,29 +1603,22 @@ Rules:
         return parsed;
       } catch (e) {
         debugPrint('extractTripFromFile error ($modelUrl): $e');
-        lastCaptureError = 'Error: $e';
+        lastCaptureError = '';
         continue;
       }
     }
     // Nothing worked — build a helpful message from the last status seen.
+    if (lastStatus != 200) {
+      NavGatiLink.reportError(
+              Exception('AI photo reading failed: HTTP $lastStatus $lastBodySnippet'), null, 'ai')
+          .ignore();
+    }
     if (lastCaptureError.isEmpty) {
-      if (lastStatus == 404) {
-        lastCaptureError = 'AI model not found (404). The model name is wrong '
-            'or not available for your key.';
-      } else if (lastStatus == 429) {
-        lastCaptureError =
-            'Rate limit hit (429). Wait 1 minute and try again — '
-            'the free tier allows only a few requests per minute.';
-      } else if (lastStatus == 403) {
-        lastCaptureError =
-            'API key rejected (403). Check the Gemini key in config.';
-      } else if (lastStatus == 400) {
-        lastCaptureError = 'Bad request (400): $lastBodySnippet';
-      } else if (lastStatus != 0) {
-        lastCaptureError = 'AI returned status $lastStatus. $lastBodySnippet';
-      } else {
-        lastCaptureError = 'Could not reach AI — check internet connection.';
-      }
+      lastCaptureError = lastStatus == 429
+          ? 'Too many requests right now. Wait a minute and try again.'
+          : lastStatus == 0
+              ? "Couldn't connect. Check your internet and try again."
+              : "Couldn't read that file right now.";
     }
     return null;
   }
@@ -1854,7 +1863,8 @@ class _AiControlTowerScreenState extends State<AiControlTowerScreen>
       // Keep persistent chat to last 40 messages
       if (_persistentChat.length > 40) _persistentChat.removeAt(0);
       _aiTyping = false;
-      _aiStatusMsg = AiEngine.lastCopilotDiagnostics;
+      // Technical details stay with the NavGati team (App insights).
+      _aiStatusMsg = kDebugMode ? AiEngine.lastCopilotDiagnostics : '';
     });
     Future.delayed(const Duration(milliseconds: 100), () {
       if (_scrollCtrl.hasClients)
@@ -2280,7 +2290,7 @@ class _AiControlTowerScreenState extends State<AiControlTowerScreen>
         estimatedTokenCost: AiUsageLimits.copilotReportCostTokens,
       );
     } catch (_) {
-      aiAnalysis = 'AI analysis unavailable — add Gemini API key in AppConfig.';
+      aiAnalysis = 'AI analysis is not available right now.';
     }
 
     try {
